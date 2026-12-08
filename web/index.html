@@ -662,6 +662,13 @@
 
       <!-- 底部全局运行反馈与日志 -->
       <div class="operation-area">
+        <div class="stop-confirm-banner" id="stopConfirmBanner" hidden>
+          <div class="route-rec-banner-copy">
+            <strong id="stopConfirmBannerTitle">语音识别到停止请求</strong>
+            <span id="stopConfirmBannerDetail">点击右侧按钮确认是否停止</span>
+          </div>
+          <button type="button" class="small-button danger" id="openStopConfirmDialog">确认停止</button>
+        </div>
         <div class="route-rec-banner" id="routeRecBanner" hidden>
           <div class="route-rec-banner-copy">
             <strong id="routeRecBannerTitle">语音推荐路线</strong>
@@ -743,6 +750,21 @@
         <button type="button" class="secondary" id="rrConfirmFirst" disabled>前往 1 号点就位</button>
         <button type="button" class="secondary" id="rrConfirmSelect">仅选中该路线</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="stopConfirmDialog" class="qa-console-dialog stop-confirm-dialog">
+    <div class="dialog-heading">
+      <h2>🛑 语音停止确认</h2>
+      <button type="button" class="quiet" id="dismissStopConfirm">取消，继续</button>
+    </div>
+    <div class="sc-meta">
+      <p class="rr-query" id="scQuery">语音问答识别到停止请求</p>
+      <p class="muted" id="scDetail">确认后将沿用「提前结束并欢送」中间停止流程：立即停车、结束问答并在原地挥手欢送。</p>
+    </div>
+    <div class="rr-actions">
+      <button type="button" class="danger-primary wide" id="scConfirmStop">确认提前结束导览并欢送</button>
+      <button type="button" class="secondary wide" id="scEmergencyStop" hidden>仅立即停车（不欢送）</button>
     </div>
   </dialog>
 

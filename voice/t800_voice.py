@@ -238,6 +238,7 @@ ZENATIVE_TOOL_NAME = "ask_syensqo_advisor"
 ZENATIVE_TIMEOUT = 35
 WEB_SEARCH_TOOL_NAME = "web_search"
 ROUTE_RECOMMEND_TOOL_NAME = "recommend_tour_route"
+STOP_CONFIRM_TOOL_NAME = "request_stop_confirmation"
 WEB_SEARCH_TIMEOUT = 15
 WEB_SEARCH_MODELS = ("qwen-flash", "qwen-plus")
 WEB_SEARCH_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
@@ -435,6 +436,105 @@ def format_route_recommendation_output(rec, lang="en"):
         f"Match reason: {rec.get('reason') or 'complete exhibition route'}. "
         f"Key stops/highlights: {'; '.join(highlights)}.{other_note} "
         f"{popup_note}"
+    )
+
+
+STOP_CONFIRM_TOOL = {
+    "type": "function",
+    "name": STOP_CONFIRM_TOOL_NAME,
+    "description": (
+        "Pop up a stop confirmation dialog on the operator web console when a visitor asks to stop, pause, "
+        "cancel, or finish the tour or voice Q&A. Never stop hardware directly; always ask for operator confirmation."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "The visitor's stop or end-tour utterance.",
+            },
+        },
+        "required": ["question"],
+    },
+}
+_STOP_INTENT_IGNORE_RE = re.compile(
+    r"(?:不要停|别停|不能停|不用停|先别停|不停机|不停歇|不停留|停不下|不停"
+    r"|\bdon['’]?t\s+stop\b|\bdo\s+not\s+stop\b|\bnever\s+stop\b"
+    r"|\bnon[- ]?stop\b|\bnext\s+stop\b|\bfirst\s+stop\b|\blast\s+stop\b"
+    r"|\bbus\s+stop\b|\bpit\s+stop\b|\bstop\s+by\b|\bone[- ]?stop\b|\bfull\s+stop\b)",
+    re.IGNORECASE,
+)
+_STOP_INTENT_RE = re.compile(
+    r"(?:"
+    r"^(?:停|算了)[。！？!.,，\s]*$"
+    r"|停止|停一下|停下来|停下|停一停|先停|停吧|暂停"
+    r"|结束导览|结束参观|结束讲解|结束问答|结束对话|到此结束|就到这里|结束吧"
+    r"|不用继续|不用走了|别走了|不要走了|不走了|取消导览"
+    r"|\bstop\b"
+    r"|\b(?:end|finish|cancel|terminate|quit|halt|pause)\s+(?:the\s+|this\s+|our\s+)?(?:tour|visit|guide|guiding|session|qa|q&a|dialogue|conversation|talking|walking)\b"
+    r"|\bthat['’]?s\s+(?:all|enough)(?:\s+for\s+(?:today|now))?\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def matches_stop_intent(text):
+    cleaned = _STOP_INTENT_IGNORE_RE.sub(" ", str(text or "").strip())
+    return bool(_STOP_INTENT_RE.search(cleaned.strip()))
+
+
+def request_console_stop_confirmation(query, console_base=None, timeout=2.5):
+    """Ask the local Embuddy web console to pop up a stop confirmation dialog (never stops hardware directly)."""
+    import urllib.request
+
+    base = (console_base or os.environ.get("EMBUDDY_CONSOLE_URL") or "http://127.0.0.1:8088").rstrip("/")
+    with urllib.request.urlopen(base + "/api/state", timeout=timeout) as resp:
+        state = json.load(resp)
+    csrf = state.get("csrf") or ""
+    payload = {"action": "tour/stop_confirm_request", "payload": {"query": str(query or "").strip(), "source": "voice"}}
+    req = urllib.request.Request(
+        base + "/api/action",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Origin": base,
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrf,
+            "Idempotency-Key": uuid4().hex,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        action_resp = json.load(resp)
+    job_id = action_resp.get("job")
+    with urllib.request.urlopen(base + "/api/state", timeout=timeout) as resp:
+        updated = json.load(resp)
+    if job_id:
+        for job in reversed(updated.get("jobs") or []):
+            if job.get("id") == job_id:
+                conf = (job.get("result") or {}).get("confirmation")
+                if conf is not None:
+                    return conf
+                break
+    return updated.get("stop_confirmation")
+
+
+def format_stop_confirmation_output(req, lang="en"):
+    """Format stop-confirmation status for concise spoken reply."""
+    lang_name = LANG_DISPLAY_NAMES.get(lang, "English")
+    if req and req.get("mode") == "tour_finish":
+        detail = (
+            "A stop confirmation dialog has popped up on the operator console. "
+            "Once staff confirms, the robot will safely end the tour early and give a farewell in place."
+        )
+    elif req:
+        detail = (
+            "A stop confirmation dialog has popped up on the operator console. "
+            "Once staff confirms, the current voice dialogue will stop."
+        )
+    else:
+        detail = "Please ask on-site staff to confirm stopping on the operator console."
+    return (
+        f"[IMPORTANT: Respond strictly in natural spoken {lang_name}, 1 to 2 concise polite sentences, no Markdown or symbols.]\n"
+        f"{detail}"
     )
 _ACTIVE_VOICE_CONFIG = None
 _ACTIVE_CONFIG_PATH = None
@@ -1540,6 +1640,9 @@ def build_instructions(*, enable_zenative=False, enable_web_search=False, primar
         f"show them around, plan a tour, or asks what routes/stops are available, ALWAYS call {ROUTE_RECOMMEND_TOOL_NAME} "
         "to retrieve the live saved routes on the current map and pop up the route confirmation button on the console. "
         "Then summarize the recommended route concisely in spoken language."
+        f"\nSTOP CONFIRMATION RULE: Whenever a visitor asks to stop, pause, cancel, or end the tour or Q&A (in Chinese or English), "
+        f"ALWAYS call {STOP_CONFIRM_TOOL_NAME} to pop up a stop confirmation dialog on the operator console, "
+        "and politely inform the visitor that confirmation is pending on the operator console."
     )
 
     if is_zh:
@@ -1582,6 +1685,7 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
             "parameters": {**parameters, "properties": properties},
         })
     tools.append(ROUTE_RECOMMEND_TOOL)
+    tools.append(STOP_CONFIRM_TOOL)
     session["tools"] = tools
     if model == SHARED_MODEL:
         session["voice"] = VOICE_NAME
@@ -1845,6 +1949,8 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
     local_answer_returned = False
     route_rec_lock = Lock()
     route_rec_state = {"triggered": False, "rec": None, "done": Event()}
+    stop_confirm_lock = Lock()
+    stop_confirm_state = {"triggered": False, "req": None, "done": Event()}
 
     def trigger_route_recommendation_async(query_text):
         with route_rec_lock:
@@ -1861,6 +1967,23 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                 print(f"[ROUTE_RECOMMEND] skipped: {type(exc).__name__}: {exc}", flush=True)
             finally:
                 route_rec_state["done"].set()
+        Thread(target=_worker, daemon=True).start()
+
+    def trigger_stop_confirmation_async(query_text):
+        with stop_confirm_lock:
+            if stop_confirm_state["triggered"]:
+                return
+            stop_confirm_state["triggered"] = True
+        def _worker():
+            try:
+                req = request_console_stop_confirmation(query_text)
+                stop_confirm_state["req"] = req
+                if req:
+                    print(f"[STOP_CONFIRM] mode={req.get('mode')} id={req.get('id')}", flush=True)
+            except Exception as exc:
+                print(f"[STOP_CONFIRM] skipped: {type(exc).__name__}: {exc}", flush=True)
+            finally:
+                stop_confirm_state["done"].set()
         Thread(target=_worker, daemon=True).start()
 
     live_speech = None
@@ -1985,7 +2108,9 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                         user_transcript = transcript
                         turn_language = detect_utterance_lang(transcript)
                         print(f"用户：{transcript}", flush=True)
-                        if matches_route_recommend_intent(transcript):
+                        if matches_stop_intent(transcript):
+                            trigger_stop_confirmation_async(transcript)
+                        elif matches_route_recommend_intent(transcript):
                             trigger_route_recommendation_async(transcript)
                 elif kind == "response.function_call_arguments.done":
                     call_id = event.get("call_id")
@@ -2053,6 +2178,13 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                                 route_rec_state["done"].wait(timeout=3.0)
                                 tool_output = format_route_recommendation_output(
                                     route_rec_state["rec"],
+                                    lang=(turn_language or detect_utterance_lang(question or user_transcript)),
+                                )
+                            elif tool_name == STOP_CONFIRM_TOOL_NAME:
+                                trigger_stop_confirmation_async(question or user_transcript)
+                                stop_confirm_state["done"].wait(timeout=3.0)
+                                tool_output = format_stop_confirmation_output(
+                                    stop_confirm_state["req"],
                                     lang=(turn_language or detect_utterance_lang(question or user_transcript)),
                                 )
                             elif tool_name == ZENATIVE_TOOL_NAME and zenative_agent is not None:

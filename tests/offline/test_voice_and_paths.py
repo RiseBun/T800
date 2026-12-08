@@ -106,10 +106,42 @@ def main():
     )
     assert "already in progress" in rec_mid_tour
 
+    # Verify bilingual stop-intent matcher (with false-positive guards) & output formatter
+    for positive in (
+        "停",
+        "停！",
+        "请停止导览",
+        "停一下，先不用走了",
+        "到此结束吧，谢谢",
+        "暂停一下",
+        "Stop",
+        "Please stop the tour",
+        "Can we end the tour here?",
+        "Finish the visit please",
+        "That's all for today",
+    ):
+        assert t800_voice.matches_stop_intent(positive) is True, f"Expected stop match for {positive!r}"
+    for negative in (
+        "不要停，继续讲",
+        "设备可以不停机运行吗",
+        "What is the next stop?",
+        "Please don't stop",
+        "You can stop by our booth anytime",
+        "nonstop chemical production",
+        "PEEK材料的耐温性能怎么样",
+        "请推荐一条参观路线",
+    ):
+        assert t800_voice.matches_stop_intent(negative) is False, f"Unexpected stop match for {negative!r}"
+    sc_tour = t800_voice.format_stop_confirmation_output({"mode": "tour_finish"}, lang="zh")
+    assert "farewell in place" in sc_tour and "Chinese" in sc_tour
+    sc_voice = t800_voice.format_stop_confirmation_output({"mode": "voice_stop"}, lang="en")
+    assert "voice dialogue will stop" in sc_voice and "English" in sc_voice
+    assert t800_voice.STOP_CONFIRM_TOOL_NAME in zh_prompt and t800_voice.STOP_CONFIRM_TOOL_NAME in en_prompt
+
     # Verify local_knowledge path resolver returns a Path object cleanly
     assert isinstance(local_knowledge.CORPUS_PATH, Path)
 
-    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "route_recommend", "local_knowledge"]}))
+    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "route_recommend", "stop_confirm", "local_knowledge"]}))
 
 
 if __name__ == "__main__":

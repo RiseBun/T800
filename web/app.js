@@ -40,7 +40,7 @@ async function parseJsonSafe(response){
  const text=await response.text();
  try{return text?JSON.parse(text):{};}catch{return {error:`服务返回异常（HTTP ${response.status}）`};}
 }
-async function send(action,payload={}){if((pending&&!['navigation/stop','navigation/finish','navigation/end_qa','navigation/continue','gesture/stop','voice/stop','route/recommendation_dismiss'].includes(action))||!online)return;if(action.startsWith('route/')&&!['route/recommend','route/recommendation_dismiss'].includes(action)||(action.startsWith('point/')&&!['point/update_script','point/perform'].includes(action))||['navigation/start','navigation/check'].includes(action)||action==='goal/preview'||action.startsWith('simulation/')&&!['simulation/pause','simulation/stop'].includes(action)){const map=state.route_map;payload={...payload,map_context:map?{key:map.key,map_id:map.map_id,map_version:map.map_version}:null};}pending=true;updateButtons();try{const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,'Idempotency-Key':uid()},body:JSON.stringify({action,payload})});const data=await parseJsonSafe(response);if(!response.ok)throw Error(data.error||'操作未提交');await poll();}catch(error){toast(error.message,true);}finally{pending=false;updateButtons();}}
+async function send(action,payload={}){if((pending&&!['navigation/stop','navigation/finish','navigation/end_qa','navigation/continue','gesture/stop','voice/stop','route/recommendation_dismiss','tour/stop_confirm_dismiss'].includes(action))||!online)return;if(action.startsWith('route/')&&!['route/recommend','route/recommendation_dismiss'].includes(action)||(action.startsWith('point/')&&!['point/update_script','point/perform'].includes(action))||['navigation/start','navigation/check'].includes(action)||action==='goal/preview'||action.startsWith('simulation/')&&!['simulation/pause','simulation/stop'].includes(action)){const map=state.route_map;payload={...payload,map_context:map?{key:map.key,map_id:map.map_id,map_version:map.map_version}:null};}pending=true;updateButtons();try{const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,'Idempotency-Key':uid()},body:JSON.stringify({action,payload})});const data=await parseJsonSafe(response);if(!response.ok)throw Error(data.error||'操作未提交');await poll();}catch(error){toast(error.message,true);}finally{pending=false;updateButtons();}}
 let lastReceived=0,wasOffline=false;
 function disconnected(){if(online)wasOffline=true;online=false;state=null;$('connection').textContent='连接已断开';$('liveBadge').className='live-badge offline';$('onlineDot').className='';$('updatedAt').textContent='请检查与机器人之间的网络';$('poseText').textContent='连接断开，位置已隐藏';$('topLocPill').hidden=true;$('topVoicePill').hidden=true;for(const id of ['tabDotMapping','tabDotLocalization','tabDotRoutes','tabDotInteraction'])dot(id,'tab-indicator');renderRouteGate();updateButtons();draw();}
 async function poll(){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);try{const response=await fetch('/api/state',{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('状态连接失败');state=await response.json();const recovered=wasOffline&&!online;online=true;wasOffline=false;lastReceived=Date.now();render();if(recovered)toast('已重新连接到机器人');}catch(error){disconnected();}finally{clearTimeout(timer);}}
@@ -221,6 +221,7 @@ function render(){const map=selected(),active=runtimeActive(),kind=state.runtime
  renderSimulation();
  renderInteraction();
  renderRouteRecommendation();
+ renderStopConfirmation();
  renderStatusChrome();
  if(state.store_error)toast('点位文件与地图不一致，请检查地图版本',true);
  updateButtons();draw();
@@ -721,6 +722,59 @@ $('rrConfirmStart').addEventListener('click',()=>{
  if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
  applyRecommendedRoute(routeName);
  send('navigation/start',{name:routeName,arrival_mode:$('arrivalMode').value,controller:$('navigationController').value,attended:true});
+});
+let shownStopConfirmId='';
+function renderStopConfirmation(){
+ const sc=state?.stop_confirmation;
+ const banner=$('stopConfirmBanner');
+ const dlg=$('stopConfirmDialog');
+ if(!sc){
+  banner.hidden=true;
+  if(dlg.open)dlg.close();
+  return;
+ }
+ const liveTour=Boolean(state?.navigation?.active&&state?.navigation?.execute===true);
+ banner.hidden=false;
+ $('stopConfirmBannerTitle').textContent=liveTour?'🛑 语音识别到停止请求（导览中）':'🛑 语音识别到停止请求（语音问答中）';
+ $('stopConfirmBannerDetail').textContent=sc.query?`访客说：「${sc.query}」`:'点击右侧按钮确认是否停止';
+ $('scQuery').textContent=sc.query?`访客语音：「${sc.query}」`:'语音问答识别到停止指令';
+ if(liveTour){
+  const stopHint=sc.target_name?`（当前站点：${sc.target_name}）`:'';
+  $('scDetail').textContent=`确认后将沿用原有「提前结束并欢送」中间停止流程${stopHint}：立即取消后续路线与问答，确认停稳后在当前位置挥手欢送。`;
+  $('scConfirmStop').textContent='确认提前结束导览并欢送';
+  $('scEmergencyStop').hidden=false;
+ }else{
+  $('scDetail').textContent='当前未在执行实机导览；确认后将停止当前语音对话。';
+  $('scConfirmStop').textContent='确认停止语音对话';
+  $('scEmergencyStop').hidden=true;
+ }
+ $('scConfirmStop').disabled=!online;
+ $('scEmergencyStop').disabled=!online;
+ if(sc.id&&sc.id!==shownStopConfirmId){
+  shownStopConfirmId=sc.id;
+  if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
+  if(!dlg.open&&!$('helpDialog').open){
+   try{dlg.showModal();}catch{}
+  }
+ }
+}
+$('openStopConfirmDialog').addEventListener('click',()=>{
+ renderStopConfirmation();
+ if(!$('stopConfirmDialog').open){try{$('stopConfirmDialog').showModal();}catch{}}
+});
+$('dismissStopConfirm').addEventListener('click',()=>{
+ const reqId=state?.stop_confirmation?.id;
+ if($('stopConfirmDialog').open)$('stopConfirmDialog').close();
+ send('tour/stop_confirm_dismiss',{id:reqId});
+});
+$('scConfirmStop').addEventListener('click',()=>{
+ if($('stopConfirmDialog').open)$('stopConfirmDialog').close();
+ const liveTour=Boolean(state?.navigation?.active&&state?.navigation?.execute===true);
+ send(liveTour?'navigation/finish':'voice/stop');
+});
+$('scEmergencyStop').addEventListener('click',()=>{
+ if($('stopConfirmDialog').open)$('stopConfirmDialog').close();
+ send('navigation/stop');
 });
 $('qaModalStartDirect').addEventListener('click',()=>send('voice/start',{mode:'qa'}));
 $('qaModalStartWake').addEventListener('click',()=>send('voice/start',{mode:'wake'}));

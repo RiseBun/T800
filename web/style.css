@@ -2319,3 +2319,42 @@ dialog p {
   gap: 8px;
   margin-top: 10px;
 }
+
+.stop-confirm-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #fff3f2;
+  border: 1px solid #e7a59d;
+}
+
+.sc-meta {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #fff6f5;
+  border: 1px solid #f0c2bc;
+  margin-bottom: 10px;
+}
+
+.danger-primary {
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 13.5px;
+  background: var(--red);
+  color: #fff;
+  transition: background 0.15s, transform 0.08s;
+}
+
+.danger-primary:hover:not(:disabled) {
+  background: #b53528;
+}
+
+.danger-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}

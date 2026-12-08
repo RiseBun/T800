@@ -697,6 +697,7 @@ class App:
         self.tour_finish=TourFinish(self.root,self.navigation,self.interaction)
         self.light_command=None
         self.route_recommendation=None
+        self.stop_confirmation=None
         self.selected=None;self.catalog_at=0.;self.catalog={};self.config=self.operation/'selection.json'
         self.started_at=time.monotonic();self._map_png_cache={}
         self.simulation=None;self.simulation_lock=threading.RLock();self.simulation_stop=threading.Event()
@@ -840,6 +841,17 @@ class App:
                 if time.time()>float(rec.get('expires_at',0)) or rec.get('map_key')!=self.selected or rec.get('route_name') not in saved_names:
                     self.route_recommendation=None
                     rec=None
+            sc=self.stop_confirmation
+            if sc:
+                if time.time()>float(sc.get('expires_at',0)):
+                    self.stop_confirmation=None
+                    sc=None
+                else:
+                    sc=copy.deepcopy(sc)
+                    live_nav=bool(navigation and navigation.get('active') and navigation.get('execute') is True)
+                    sc['nav_active']=live_nav
+                    sc['mode']='tour_finish' if live_nav else 'voice_stop'
+                    sc['target_name']=str(navigation.get('target_name') or '') if live_nav else ''
             return {'csrf':self.token,'selected':self.selected,'maps':[{k:v for k,v in item.items() if k not in ['path','bundle']} for item in self.catalog.values()],
                 'runtime':runtime,'mapping':mapping,'localization':local,'localized':localized,'body':body,'preview':preview,
                 'scene':scene,'points':points,'routes':routes,'sessions':sessions[:100],'jobs':copy.deepcopy(self.jobs[-12:]),'simulation':simulation,
@@ -847,6 +859,7 @@ class App:
                 'navigation':navigation,'navigation_ready':bool(nav_enabled and routes_ready and not simulation and not self.navigation.active),
                 'navigation_reason':nav_reason,
                 'route_recommendation':copy.deepcopy(rec),
+                'stop_confirmation':sc,
                 'station_wait':station_wait_current(self.root,navigation.get('id')) if navigation and navigation.get('active') else None,
                 'tour_qa_active':bool(navigation and navigation.get('active') and Path('/tmp/embuddy_qa_active.flag').exists()),
                 'odin':{'health':fresh('sensor_health'),'reset_allowed':not bool(reset_reason),'reset_reason':reset_reason},
@@ -968,6 +981,37 @@ class App:
                 return {'message':'已关闭路线推荐提示'}
             return {'message':'当前没有待确认的路线推荐'}
 
+    def request_stop_confirmation(self,query='',source='voice'):
+        with self.lock:
+            now=time.time()
+            mission=self.navigation.snapshot() or {}
+            nav_active=bool(self.navigation.active and mission.get('execute') is True)
+            voice_active=bool(self.interaction.voice_active() or Path('/tmp/embuddy_qa_active.flag').exists())
+            mode='tour_finish' if nav_active else 'voice_stop'
+            req={
+                'id':uuid.uuid4().hex[:12],
+                'created_at':now,
+                'expires_at':now+120.0,
+                'source':str(source or 'voice'),
+                'query':str(query or '').strip()[:160],
+                'nav_active':nav_active,
+                'voice_active':voice_active,
+                'mode':mode,
+                'target_name':str(mission.get('target_name') or '') if nav_active else '',
+            }
+            self.stop_confirmation=req
+            message=('已弹出停止确认：确认后将提前结束导览并原地欢送' if nav_active
+                     else '已弹出停止确认：确认后将停止当前语音对话')
+            return {'requested':True,'confirmation':copy.deepcopy(req),'message':message}
+
+    def dismiss_stop_confirmation(self,req_id=None):
+        with self.lock:
+            cur=self.stop_confirmation
+            if cur and (not req_id or cur.get('id')==req_id):
+                self.stop_confirmation=None
+                return {'message':'已取消停止，继续当前流程'}
+            return {'message':'当前没有待确认的停止请求'}
+
     def submit(self,action,payload,key):
         # Brake first, even while another request holds the UI lock for cleanup.
         if action in ('navigation/stop','navigation/finish'):
@@ -977,10 +1021,12 @@ class App:
         with self.lock:
             if key in self.keys:return self.keys[key]
             if action=='navigation/finish':
+                self.stop_confirmation=None
                 result=self.tour_finish.start(self.state().get('points') or [])
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='navigation/stop':
+                self.stop_confirmation=None
                 nav_result=self.navigation.stop()
                 self.tour_finish.stop()
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已请求停止','created':time.time(),'result':nav_result}
@@ -996,6 +1042,7 @@ class App:
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已停止动作','created':time.time(),'result':self.interaction.stop_gesture()}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='voice/stop':
+                self.stop_confirmation=None
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已停止语音对话','created':time.time(),'result':self.interaction.stop_voice()}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='route/recommend':
@@ -1004,6 +1051,14 @@ class App:
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='route/recommendation_dismiss':
                 result=self.dismiss_route_recommendation(payload.get('id'))
+                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
+                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
+            if action=='tour/stop_confirm_request':
+                result=self.request_stop_confirmation(payload.get('query',''),payload.get('source','voice'))
+                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
+                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
+            if action=='tour/stop_confirm_dismiss':
+                result=self.dismiss_stop_confirmation(payload.get('id'))
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if any(j['state'] in ['queued','running'] for j in self.jobs):raise ValueError('上一项操作正在处理，请等待完成')
@@ -1429,7 +1484,7 @@ class Handler(BaseHTTPRequestHandler):
             if path!='/api/action':return self.respond(404,{'error':'接口不存在'})
             payload=json.loads(body)
             if not isinstance(payload,dict) or not isinstance(payload.get('payload',{}),dict):raise ValueError('操作内容格式错误')
-            action=payload.get('action');allowed={'odin/reset','mapping/start','localization/start','localization/initial_pose','runtime/stop','map/select','map/prepare','point/record','point/delete','point/update_script','point/perform','route/save','route/create','route/capture','route/finish','route/resume','route/simulate','route/recommend','route/recommendation_dismiss','simulation/pause','simulation/resume','simulation/stop','simulation/ahead_obstacle','simulation/crossing_person','simulation/clear_obstacles','goal/preview','navigation/start','navigation/check','navigation/stop','navigation/end_qa','voice/start','voice/stop','voice/capture_noise','voice/speak','voice/config/save','voice/config/reset','gesture/run','gesture/stop'}
+            action=payload.get('action');allowed={'odin/reset','mapping/start','localization/start','localization/initial_pose','runtime/stop','map/select','map/prepare','point/record','point/delete','point/update_script','point/perform','route/save','route/create','route/capture','route/finish','route/resume','route/simulate','route/recommend','route/recommendation_dismiss','tour/stop_confirm_request','tour/stop_confirm_dismiss','simulation/pause','simulation/resume','simulation/stop','simulation/ahead_obstacle','simulation/crossing_person','simulation/clear_obstacles','goal/preview','navigation/start','navigation/check','navigation/stop','navigation/end_qa','voice/start','voice/stop','voice/capture_noise','voice/speak','voice/config/save','voice/config/reset','gesture/run','gesture/stop'}
             if action not in allowed|{'navigation/continue','light/set','navigation/finish'}:raise ValueError('未知操作')
             key=self.headers.get('Idempotency-Key')
             if not key or len(key)>128:raise ValueError('缺少操作编号，请刷新页面')
