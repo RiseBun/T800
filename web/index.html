@@ -662,6 +662,13 @@
 
       <!-- 底部全局运行反馈与日志 -->
       <div class="operation-area">
+        <div class="route-rec-banner" id="routeRecBanner" hidden>
+          <div class="route-rec-banner-copy">
+            <strong id="routeRecBannerTitle">语音推荐路线</strong>
+            <span id="routeRecBannerDetail">点击确认路线或开始导览</span>
+          </div>
+          <button type="button" class="small-button primary" id="openRouteRecDialog">确认路线</button>
+        </div>
         <div class="notice" id="navigationStatus" hidden></div>
         <div id="jobProgress" class="job-progress" hidden>
           <span class="spinner"></span>
@@ -710,6 +717,32 @@
     </div>
     <div id="qaStationSwitchList" class="qa-station-list">
       <p class="empty-copy">请先在路线页选择路线。</p>
+    </div>
+  </dialog>
+
+  <dialog id="routeRecommendDialog" class="qa-console-dialog route-rec-dialog">
+    <div class="dialog-heading">
+      <h2>🧭 语音路线推荐确认</h2>
+      <button type="button" class="quiet" id="dismissRouteRec">忽略</button>
+    </div>
+    <div class="rr-meta">
+      <p class="rr-query" id="rrQuery">访客请求推荐导览路线</p>
+      <p class="muted" id="rrReason"></p>
+    </div>
+    <label for="rrRouteSelect" class="field-label-top">选择要确认的路线（当前地图）</label>
+    <select id="rrRouteSelect"></select>
+    <div id="rrStopsList" class="rr-stops"></div>
+    <label class="check-row compact-check">
+      <input type="checkbox" id="rrAttended">
+      <span>我已确认通道空地、手柄回中并有人现场看护</span>
+    </label>
+    <p class="muted" id="rrNavHint"></p>
+    <div class="rr-actions">
+      <button type="button" class="primary wide" id="rrConfirmStart" disabled>确认路线并开始导览</button>
+      <div class="action-pair">
+        <button type="button" class="secondary" id="rrConfirmFirst" disabled>前往 1 号点就位</button>
+        <button type="button" class="secondary" id="rrConfirmSelect">仅选中该路线</button>
+      </div>
     </div>
   </dialog>
 

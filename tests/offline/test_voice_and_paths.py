@@ -90,10 +90,21 @@ def main():
     assert st_post["clear_costmap_after_bypass"] is True
     assert av.update(16.1, False)["clear_costmap_after_bypass"] is False
 
+    # Verify route recommendation intent matcher & output formatter
+    assert t800_voice.matches_route_recommend_intent("你好，能不能推荐一条参观路线？") is True
+    assert t800_voice.matches_route_recommend_intent("可以介绍一下展厅吗") is True
+    assert t800_voice.matches_route_recommend_intent("Can you recommend a tour route and show me around?") is True
+    assert t800_voice.matches_route_recommend_intent("PEEK材料的耐温性能怎么样") is False
+    rec_text = t800_voice.format_route_recommendation_output(
+        {"route_name": "展厅全景", "stop_count": 3, "reason": "标准路线", "stops": [{"index": 1, "name": "入口", "summary": "欢迎参观"}], "candidates": [{"name": "展厅全景"}]},
+        lang="zh",
+    )
+    assert "展厅全景" in rec_text and "Chinese" in rec_text
+
     # Verify local_knowledge path resolver returns a Path object cleanly
     assert isinstance(local_knowledge.CORPUS_PATH, Path)
 
-    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "local_knowledge"]}))
+    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "route_recommend", "local_knowledge"]}))
 
 
 if __name__ == "__main__":

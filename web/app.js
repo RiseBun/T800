@@ -40,7 +40,7 @@ async function parseJsonSafe(response){
  const text=await response.text();
  try{return text?JSON.parse(text):{};}catch{return {error:`服务返回异常（HTTP ${response.status}）`};}
 }
-async function send(action,payload={}){if((pending&&!['navigation/stop','navigation/finish','navigation/end_qa','navigation/continue','gesture/stop','voice/stop'].includes(action))||!online)return;if(action.startsWith('route/')||(action.startsWith('point/')&&!['point/update_script','point/perform'].includes(action))||['navigation/start','navigation/check'].includes(action)||action==='goal/preview'||action.startsWith('simulation/')&&!['simulation/pause','simulation/stop'].includes(action)){const map=state.route_map;payload={...payload,map_context:map?{key:map.key,map_id:map.map_id,map_version:map.map_version}:null};}pending=true;updateButtons();try{const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,'Idempotency-Key':uid()},body:JSON.stringify({action,payload})});const data=await parseJsonSafe(response);if(!response.ok)throw Error(data.error||'操作未提交');await poll();}catch(error){toast(error.message,true);}finally{pending=false;updateButtons();}}
+async function send(action,payload={}){if((pending&&!['navigation/stop','navigation/finish','navigation/end_qa','navigation/continue','gesture/stop','voice/stop','route/recommendation_dismiss'].includes(action))||!online)return;if(action.startsWith('route/')&&!['route/recommend','route/recommendation_dismiss'].includes(action)||(action.startsWith('point/')&&!['point/update_script','point/perform'].includes(action))||['navigation/start','navigation/check'].includes(action)||action==='goal/preview'||action.startsWith('simulation/')&&!['simulation/pause','simulation/stop'].includes(action)){const map=state.route_map;payload={...payload,map_context:map?{key:map.key,map_id:map.map_id,map_version:map.map_version}:null};}pending=true;updateButtons();try{const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,'Idempotency-Key':uid()},body:JSON.stringify({action,payload})});const data=await parseJsonSafe(response);if(!response.ok)throw Error(data.error||'操作未提交');await poll();}catch(error){toast(error.message,true);}finally{pending=false;updateButtons();}}
 let lastReceived=0,wasOffline=false;
 function disconnected(){if(online)wasOffline=true;online=false;state=null;$('connection').textContent='连接已断开';$('liveBadge').className='live-badge offline';$('onlineDot').className='';$('updatedAt').textContent='请检查与机器人之间的网络';$('poseText').textContent='连接断开，位置已隐藏';$('topLocPill').hidden=true;$('topVoicePill').hidden=true;for(const id of ['tabDotMapping','tabDotLocalization','tabDotRoutes','tabDotInteraction'])dot(id,'tab-indicator');renderRouteGate();updateButtons();draw();}
 async function poll(){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);try{const response=await fetch('/api/state',{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('状态连接失败');state=await response.json();const recovered=wasOffline&&!online;online=true;wasOffline=false;lastReceived=Date.now();render();if(recovered)toast('已重新连接到机器人');}catch(error){disconnected();}finally{clearTimeout(timer);}}
@@ -220,6 +220,7 @@ function render(){const map=selected(),active=runtimeActive(),kind=state.runtime
  renderRouteGate();
  renderSimulation();
  renderInteraction();
+ renderRouteRecommendation();
  renderStatusChrome();
  if(state.store_error)toast('点位文件与地图不一致，请检查地图版本',true);
  updateButtons();draw();
@@ -615,6 +616,112 @@ async function setAllStationsQa(enabled){
 }
 $('openQaConsole').addEventListener('click',()=>{renderQaConsoleModal();$('qaConsoleDialog').showModal();});
 $('closeQaConsole').addEventListener('click',()=>$('qaConsoleDialog').close());
+let shownRouteRecId='';
+function renderRouteRecStops(rec,routeName){
+ const box=$('rrStopsList');box.replaceChildren();
+ const cand=(rec?.candidates||[]).find(c=>c.name===routeName)||rec;
+ const stops=cand?.stops||[];
+ if(!stops.length){box.append(el('p','empty-copy','该路线暂无站点'));return;}
+ for(const st of stops){
+  const row=el('div','rr-stop-item');
+  row.append(el('span','stop-index',String(st.index)));
+  row.append(el('strong','',st.name||`第 ${st.index} 站`));
+  if(st.summary)row.append(el('span','rr-stop-summary',st.summary.slice(0,38)+(st.summary.length>38?'…':'')));
+  box.append(row);
+ }
+}
+function updateRouteRecButtons(){
+ const rec=state?.route_recommendation;
+ const selRoute=$('rrRouteSelect').value||rec?.route_name||'';
+ const navReady=Boolean(online&&!pending&&state?.navigation_ready&&selRoute);
+ const attended=$('rrAttended').checked;
+ $('rrConfirmStart').disabled=!navReady||!attended;
+ $('rrConfirmFirst').disabled=!navReady||!attended;
+ $('rrConfirmSelect').disabled=!online||!selRoute;
+ $('rrNavHint').textContent=!state?.navigation_ready?(state?.navigation_reason||'请先在定位页完成定位后再发车（可先点“仅选中该路线”）'):(!attended?'勾选上方现场看护确认后，即可直接开始导览或前往 1 号点。':'已就绪，点击下方按钮立即确认并出发。');
+}
+function renderRouteRecommendation(){
+ const rec=state?.route_recommendation;
+ const banner=$('routeRecBanner');
+ const dlg=$('routeRecommendDialog');
+ if(!rec){
+  banner.hidden=true;
+  if(dlg.open)dlg.close();
+  return;
+ }
+ banner.hidden=false;
+ $('routeRecBannerTitle').textContent=`🧭 语音推荐路线：「${rec.route_name}」（共 ${rec.stop_count} 站）`;
+ $('routeRecBannerDetail').textContent=rec.query?`访客提问：${rec.query}`:(rec.reason||'点击右侧按钮确认路线');
+ if(changed('routeRecData',[rec.id,rec.route_name,(rec.candidates||[]).map(c=>c.name)])){
+  $('rrQuery').textContent=rec.query?`访客提问：「${rec.query}」`:'访客请求推荐当前地图导览路线';
+  $('rrReason').textContent=rec.reason||'';
+  const sel=$('rrRouteSelect');sel.replaceChildren();
+  for(const c of (rec.candidates||[{name:rec.route_name,stop_count:rec.stop_count,stops:rec.stops}])){
+   const opt=el('option','',`${c.name}（共 ${c.stop_count} 站）`);opt.value=c.name;sel.append(opt);
+  }
+  sel.value=rec.route_name;
+  $('rrAttended').checked=false;
+  renderRouteRecStops(rec,rec.route_name);
+ }
+ updateRouteRecButtons();
+ if(rec.id&&rec.id!==shownRouteRecId){
+  shownRouteRecId=rec.id;
+  if(!dlg.open&&!$('qaConsoleDialog').open&&!$('helpDialog').open){
+   try{dlg.showModal();}catch{}
+  }
+ }
+}
+function applyRecommendedRoute(routeName){
+ if(!routeName)return;
+ editingRoute=routeName;
+ routeIds=[...(activeRoute()?.point_ids||[])];
+ routeDirty=false;
+ rememberRoute();
+ syncRouteEditor();
+ renderInteraction();
+ switchTab('routes');
+ switchSubtab('routes','nav');
+ updateButtons();draw();
+}
+$('openRouteRecDialog').addEventListener('click',()=>{
+ renderRouteRecommendation();
+ if(!$('routeRecommendDialog').open){try{$('routeRecommendDialog').showModal();}catch{}}
+});
+$('rrRouteSelect').addEventListener('change',()=>{
+ const rec=state?.route_recommendation;
+ if(rec)renderRouteRecStops(rec,$('rrRouteSelect').value);
+ updateRouteRecButtons();
+});
+$('rrAttended').addEventListener('change',updateRouteRecButtons);
+$('dismissRouteRec').addEventListener('click',()=>{
+ const recId=state?.route_recommendation?.id;
+ if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
+ send('route/recommendation_dismiss',{id:recId});
+});
+$('rrConfirmSelect').addEventListener('click',()=>{
+ const rec=state?.route_recommendation;
+ const routeName=$('rrRouteSelect').value||rec?.route_name||'';
+ if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
+ applyRecommendedRoute(routeName);
+ send('route/recommendation_dismiss',{id:rec?.id});
+ toast(`已确认选中路线「${routeName}」`);
+});
+$('rrConfirmFirst').addEventListener('click',()=>{
+ const rec=state?.route_recommendation;
+ const routeName=$('rrRouteSelect').value||rec?.route_name||'';
+ if(!routeName||!$('rrAttended').checked)return;
+ if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
+ applyRecommendedRoute(routeName);
+ send('navigation/start',{name:routeName,index:1,arrival_mode:$('arrivalMode').value,controller:$('navigationController').value,attended:true,skip_script:true});
+});
+$('rrConfirmStart').addEventListener('click',()=>{
+ const rec=state?.route_recommendation;
+ const routeName=$('rrRouteSelect').value||rec?.route_name||'';
+ if(!routeName||!$('rrAttended').checked)return;
+ if($('routeRecommendDialog').open)$('routeRecommendDialog').close();
+ applyRecommendedRoute(routeName);
+ send('navigation/start',{name:routeName,arrival_mode:$('arrivalMode').value,controller:$('navigationController').value,attended:true});
+});
 $('qaModalStartDirect').addEventListener('click',()=>send('voice/start',{mode:'qa'}));
 $('qaModalStartWake').addEventListener('click',()=>send('voice/start',{mode:'wake'}));
 $('qaModalEndAll').addEventListener('click',()=>{

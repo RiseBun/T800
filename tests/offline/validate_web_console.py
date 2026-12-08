@@ -68,6 +68,7 @@ def main():
             assert request('/api/health')[1]['ok'] is True
             assert b'id="navigationController"' in page and b'value="nav2"' in page and b'value="goal_seeking"' in page
             assert b'id="voiceHealthCard"' in page
+            assert b'id="routeRecommendDialog"' in page and b'id="routeRecBanner"' in page
             assert b'id="langZh"' in page and b'id="langEn"' in page and b'id="vcPrimaryLanguage"' in page
             assert post('voice/thinking',{'turn_id':'t1','requested_at':time.time()})[0]==400
             app.interaction.voice_log.write_text(
@@ -235,6 +236,12 @@ def main():
             bridge.messages['localization']['value']['map_version']=bundle['map_version']
             assert app.state()['routes_ready'] and len(app.state()['points'])==count
             assert '另一张图的路线' not in [r['name'] for r in app.state()['routes']]
+            # Verify dynamic route recommendation & UI confirmation dismissal contract
+            assert finished(post('route/recommend',{'query':'请推荐一下参观路线，介绍展厅','source':'voice'})[1]['job'])['state']=='succeeded'
+            rec_state=request('/api/state')[1]['route_recommendation']
+            assert rec_state is not None and rec_state['route_name'] and rec_state['stop_count']>=1 and rec_state['candidates']
+            assert finished(post('route/recommendation_dismiss',{'id':rec_state['id']})[1]['job'])['state']=='succeeded'
+            assert request('/api/state')[1]['route_recommendation'] is None
             report={'success':True,'checks':['offline_assets','csrf_and_origin','no_path_traversal','hide_stale_position_and_path',
                 'point_capture_idempotency','ordered_route_roundtrip','referenced_point_delete_refused',
                 'preview_pose_and_heading','navigation_execution_refused','navigation_controller_selection','map_zip_export_import_with_points','zip_traversal_rejected',

@@ -237,6 +237,7 @@ WAKE_PROMPT = "或".join(f"「{word}」" for word in WAKE_KEYWORDS)
 ZENATIVE_TOOL_NAME = "ask_syensqo_advisor"
 ZENATIVE_TIMEOUT = 35
 WEB_SEARCH_TOOL_NAME = "web_search"
+ROUTE_RECOMMEND_TOOL_NAME = "recommend_tour_route"
 WEB_SEARCH_TIMEOUT = 15
 WEB_SEARCH_MODELS = ("qwen-flash", "qwen-plus")
 WEB_SEARCH_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
@@ -335,6 +336,93 @@ ZENATIVE_TOOLS = [
         },
     },
 ]
+ROUTE_RECOMMEND_TOOL = {
+    "type": "function",
+    "name": ROUTE_RECOMMEND_TOOL_NAME,
+    "description": (
+        "Recommend a saved exhibition tour route from the robot's current map and display a route confirmation "
+        "popup on the operator web console. Call this whenever a visitor asks to recommend a route, introduce the "
+        "exhibition/hall, show them around, plan a visit, or asks what tour routes or areas are available."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "The visitor's route recommendation or exhibition introduction request.",
+            },
+        },
+        "required": ["question"],
+    },
+}
+_ROUTE_RECOMMEND_RE = re.compile(
+    r"(?:"
+    r"推荐.{0,6}路线|路线.{0,6}推荐|导览.{0,4}路线|参观.{0,4}路线|游览.{0,4}路线|规划.{0,4}路线"
+    r"|怎么逛|逛展|介绍.{0,4}展厅|展厅.{0,4}介绍|展区.{0,4}介绍|有哪些展区|带我参观|带我们参观|带我逛|带我们逛|带路参观"
+    r"|recommend\b.{0,24}\broute|tour\s+route|guided\s+tour|show\s+(?:me|us)\s+around"
+    r"|introduce\b.{0,24}\b(?:exhibition|hall|center|booth)|exhibition\s+overview|plan\b.{0,16}\bvisit|tour\s+the\s+hall"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def matches_route_recommend_intent(text):
+    return bool(_ROUTE_RECOMMEND_RE.search(str(text or "").strip()))
+
+
+def request_console_route_recommendation(query, console_base=None, timeout=2.5):
+    """Ask the local Embuddy web console to score saved routes on the current map and trigger UI confirmation."""
+    import urllib.request
+
+    base = (console_base or os.environ.get("EMBUDDY_CONSOLE_URL") or "http://127.0.0.1:8088").rstrip("/")
+    with urllib.request.urlopen(base + "/api/state", timeout=timeout) as resp:
+        state = json.load(resp)
+    csrf = state.get("csrf") or ""
+    payload = {"action": "route/recommend", "payload": {"query": str(query or "").strip(), "source": "voice"}}
+    req = urllib.request.Request(
+        base + "/api/action",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Origin": base,
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrf,
+            "Idempotency-Key": uuid4().hex,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp.read()
+    with urllib.request.urlopen(base + "/api/state", timeout=timeout) as resp:
+        updated = json.load(resp)
+    return updated.get("route_recommendation")
+
+
+def format_route_recommendation_output(rec, lang="en"):
+    """Format the console's dynamic route recommendation for spoken LLM summarization."""
+    lang_name = LANG_DISPLAY_NAMES.get(lang, "English")
+    if not rec:
+        return (
+            f"[IMPORTANT: Respond strictly in natural spoken {lang_name} in 1 to 2 concise sentences.] "
+            "No saved tour route is currently available on the active map. Politely let the visitor know "
+            "and invite the operator to select a map with saved routes on the console."
+        )
+    route_name = rec.get("route_name") or "Tour"
+    stop_count = rec.get("stop_count") or len(rec.get("stops") or [])
+    stops = rec.get("stops") or []
+    highlights = []
+    for st in stops[:6]:
+        label = str(st.get("name") or st.get("index") or "").strip()
+        summary = str(st.get("summary") or "").strip()
+        highlights.append(f"{label} ({summary})" if summary else label)
+    candidates = [c.get("name") for c in (rec.get("candidates") or []) if c.get("name")]
+    other_note = f" Other available routes: {', '.join(candidates[1:4])}." if len(candidates) > 1 else ""
+    return (
+        f"[IMPORTANT: Respond strictly in natural spoken {lang_name}, 2 to 4 concise sentences, no Markdown or symbols.]\n"
+        f"Recommended tour route from the current map: '{route_name}' ({stop_count} stops). "
+        f"Match reason: {rec.get('reason') or 'complete exhibition route'}. "
+        f"Key stops/highlights: {'; '.join(highlights)}.{other_note} "
+        "Tell the visitor about this recommended exhibition route and mention that the confirmation button "
+        "has popped up on the operator console so we can start right after confirmation."
+    )
 _ACTIVE_VOICE_CONFIG = None
 _ACTIVE_CONFIG_PATH = None
 
@@ -1434,6 +1522,12 @@ def build_instructions(*, enable_zenative=False, enable_web_search=False, primar
     leadership_prompt = exhibition_leadership_prompt()
     if leadership_prompt:
         instructions = f"{instructions}\n\n{leadership_prompt}"
+    instructions += (
+        f"\nROUTE RECOMMENDATION RULE: Whenever a visitor asks to recommend a route, introduce the exhibition hall, "
+        f"show them around, plan a tour, or asks what routes/stops are available, ALWAYS call {ROUTE_RECOMMEND_TOOL_NAME} "
+        "to retrieve the live saved routes on the current map and pop up the route confirmation button on the console. "
+        "Then summarize the recommended route concisely in spoken language."
+    )
 
     if is_zh:
         instructions += (
@@ -1460,6 +1554,7 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
         "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
         "audio": {"input": {"format": input_format}, "output": output},
     }
+    tools = []
     if enable_zenative or enable_web_search:
         tool = (ZENATIVE_TOOLS if enable_zenative else WEB_SEARCH_TOOLS)[0]
         parameters = tool["parameters"]
@@ -1468,11 +1563,13 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
             "type": "boolean",
             "description": "True only after local excerpts were returned for this turn and lack requested facts.",
         }
-        session["tools"] = [{
+        tools.append({
             **tool,
             "description": "Checks the robot's local Syensqo corpus first. " + tool["description"],
             "parameters": {**parameters, "properties": properties},
-        }]
+        })
+    tools.append(ROUTE_RECOMMEND_TOOL)
+    session["tools"] = tools
     if model == SHARED_MODEL:
         session["voice"] = VOICE_NAME
     else:
@@ -1733,6 +1830,26 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
     pending_tool_call = None
     tool_calls_used = 0
     local_answer_returned = False
+    route_rec_lock = Lock()
+    route_rec_state = {"triggered": False, "rec": None, "done": Event()}
+
+    def trigger_route_recommendation_async(query_text):
+        with route_rec_lock:
+            if route_rec_state["triggered"]:
+                return
+            route_rec_state["triggered"] = True
+        def _worker():
+            try:
+                rec = request_console_route_recommendation(query_text)
+                route_rec_state["rec"] = rec
+                if rec:
+                    print(f"[ROUTE_RECOMMEND] route={rec.get('route_name')} stops={rec.get('stop_count')} id={rec.get('id')}", flush=True)
+            except Exception as exc:
+                print(f"[ROUTE_RECOMMEND] skipped: {type(exc).__name__}: {exc}", flush=True)
+            finally:
+                route_rec_state["done"].set()
+        Thread(target=_worker, daemon=True).start()
+
     live_speech = None
     clause_buffer = None
     policy = unified_speech_policy()
@@ -1855,6 +1972,8 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                         user_transcript = transcript
                         turn_language = detect_utterance_lang(transcript)
                         print(f"用户：{transcript}", flush=True)
+                        if matches_route_recommend_intent(transcript):
+                            trigger_route_recommendation_async(transcript)
                 elif kind == "response.function_call_arguments.done":
                     call_id = event.get("call_id")
                     name = event.get("name")
@@ -1916,7 +2035,14 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                             tool_output = local_knowledge_output(question)
                         local_answer_returned = tool_output is not None
                         if tool_output is None and not interrupted.is_set():
-                            if tool_name == ZENATIVE_TOOL_NAME and zenative_agent is not None:
+                            if tool_name == ROUTE_RECOMMEND_TOOL_NAME:
+                                trigger_route_recommendation_async(question or user_transcript)
+                                route_rec_state["done"].wait(timeout=3.0)
+                                tool_output = format_route_recommendation_output(
+                                    route_rec_state["rec"],
+                                    lang=(turn_language or detect_utterance_lang(question or user_transcript)),
+                                )
+                            elif tool_name == ZENATIVE_TOOL_NAME and zenative_agent is not None:
                                 acknowledge_turn(playback, turn_language or detect_utterance_lang(question))
                                 print(f"分流至 Zenative：{question}", flush=True)
                                 tool_output = run_zenative_tool(

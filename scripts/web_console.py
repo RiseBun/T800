@@ -696,6 +696,7 @@ class App:
         self.interaction=InteractionManager(self.root)
         self.tour_finish=TourFinish(self.root,self.navigation,self.interaction)
         self.light_command=None
+        self.route_recommendation=None
         self.selected=None;self.catalog_at=0.;self.catalog={};self.config=self.operation/'selection.json'
         self.started_at=time.monotonic();self._map_png_cache={}
         self.simulation=None;self.simulation_lock=threading.RLock();self.simulation_stop=threading.Event()
@@ -833,12 +834,19 @@ class App:
             try:nav_enabled=json.loads((self.root/'config/live_navigation.json').read_text()).get('enabled') is True
             except (OSError,ValueError,AttributeError):nav_enabled=False
             nav_reason='请选择地图并完成定位' if not routes_ready else '请先退出路线模拟' if simulation else '实机导航接口未启用' if not nav_enabled else '保持有效速度，连续转弯；实时反馈修正，到点停稳'
+            rec=self.route_recommendation
+            if rec:
+                saved_names={r.get('name') for r in routes if r.get('status','saved')=='saved'}
+                if time.time()>float(rec.get('expires_at',0)) or rec.get('map_key')!=self.selected or rec.get('route_name') not in saved_names:
+                    self.route_recommendation=None
+                    rec=None
             return {'csrf':self.token,'selected':self.selected,'maps':[{k:v for k,v in item.items() if k not in ['path','bundle']} for item in self.catalog.values()],
                 'runtime':runtime,'mapping':mapping,'localization':local,'localized':localized,'body':body,'preview':preview,
                 'scene':scene,'points':points,'routes':routes,'sessions':sessions[:100],'jobs':copy.deepcopy(self.jobs[-12:]),'simulation':simulation,
                 'capture_ready':capture_ready,'routes_ready':routes_ready,'routes_reason':routes_reason,'route_map':route_map,
                 'navigation':navigation,'navigation_ready':bool(nav_enabled and routes_ready and not simulation and not self.navigation.active),
                 'navigation_reason':nav_reason,
+                'route_recommendation':copy.deepcopy(rec),
                 'station_wait':station_wait_current(self.root,navigation.get('id')) if navigation and navigation.get('active') else None,
                 'tour_qa_active':bool(navigation and navigation.get('active') and Path('/tmp/embuddy_qa_active.flag').exists()),
                 'odin':{'health':fresh('sensor_health'),'reset_allowed':not bool(reset_reason),'reset_reason':reset_reason},
@@ -866,6 +874,97 @@ class App:
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
         addresses.sort(key=lambda item:item['interface']!='eth1')
         return {'mode':'existing_robot_hotspot','port':port,'addresses':addresses,'network_changes':False}
+    def recommend_route(self,query='',source='voice'):
+        with self.lock:
+            entry=self.catalog.get(self.selected)
+            if not entry:
+                return {'available':False,'recommendation':None,'message':'当前尚未选择地图，暂无可推荐路线'}
+            try:
+                store=WaypointStore(entry['path'])
+                points=store.read('points')['points']
+                routes=store.read('routes')['routes']
+            except (ValueError,OSError) as error:
+                return {'available':False,'recommendation':None,'message':f'读取当前地图路线失败：{error}'}
+            point_map={p['id']:p for p in points}
+            saved_routes=[r for r in routes if r.get('status','saved')=='saved' and r.get('point_ids')]
+            if not saved_routes:
+                return {'available':False,'recommendation':None,'message':'当前地图暂无已保存的导览路线'}
+
+            q_text=str(query or '').strip()
+            q_lower=q_text.lower()
+            en_tokens=[t for t in re.findall(r'[a-z0-9]{2,}',q_lower) if t not in {'the','and','for','you','can','me','our','this','that','tour','route','show','around','recommend','introduce','exhibition','please'}]
+            zh_chunks=[c for c in re.findall(r'[\u4e00-\u9fff]{2,}',q_text)]
+            zh_terms=set()
+            for chunk in zh_chunks:
+                zh_terms.add(chunk)
+                for i in range(len(chunk)-1):
+                    zh_terms.add(chunk[i:i+2])
+            zh_stop={'推荐','路线','介绍','展厅','参观','导览','一下','可以','能否','请问','带我','怎么','哪些','展区','这里','你们','机器人','小科'}
+            zh_tokens=[t for t in zh_terms if t not in zh_stop]
+            tokens=en_tokens+zh_tokens
+
+            scored=[]
+            for route in saved_routes:
+                r_name=str(route.get('name') or '').strip()
+                stops=[]
+                score=0
+                matched_stops=[]
+                r_lower=r_name.lower()
+                for tok in tokens:
+                    if tok in r_lower or tok in r_name:
+                        score+=5
+                for idx,pid in enumerate(route.get('point_ids') or [],1):
+                    pt=point_map.get(pid)
+                    if not pt:continue
+                    p_name=str(pt.get('name') or f'第{idx}站').strip()
+                    speech=str(pt.get('speech_text') or '').strip()
+                    summary=re.sub(r'\s+',' ',speech)[:64]
+                    p_lower=p_name.lower()
+                    s_lower=speech.lower()
+                    hit=False
+                    for tok in tokens:
+                        if tok in p_lower or tok in p_name:
+                            score+=3;hit=True
+                        elif tok in s_lower or tok in speech:
+                            score+=1;hit=True
+                    if hit and p_name not in matched_stops:
+                        matched_stops.append(p_name)
+                    stops.append({'index':idx,'id':pid,'name':p_name,'summary':summary})
+                if not stops:continue
+                reason=(f"匹配关键词相关站点（{'、'.join(matched_stops[:3])}）" if matched_stops
+                        else f"当前地图最完整的标准导览路线（共 {len(stops)} 站）")
+                scored.append({'name':r_name,'stops':stops,'score':score,'reason':reason})
+
+            if not scored:
+                return {'available':False,'recommendation':None,'message':'当前地图的路线暂无有效站点'}
+            scored.sort(key=lambda item:(-item['score'],-len(item['stops']),item['name']))
+            best=scored[0]
+            now=time.time()
+            rec={
+                'id':uuid.uuid4().hex[:12],
+                'created_at':now,
+                'expires_at':now+180.0,
+                'source':str(source or 'voice'),
+                'query':q_text[:160],
+                'map_key':self.selected,
+                'map_name':entry['name'],
+                'route_name':best['name'],
+                'stop_count':len(best['stops']),
+                'stops':best['stops'],
+                'reason':best['reason'],
+                'candidates':[{'name':c['name'],'stop_count':len(c['stops']),'stops':c['stops'],'reason':c['reason']} for c in scored],
+            }
+            self.route_recommendation=rec
+            return {'available':True,'recommendation':copy.deepcopy(rec),'message':f"已根据当前地图推荐路线「{best['name']}」（共 {len(best['stops'])} 站）"}
+
+    def dismiss_route_recommendation(self,rec_id=None):
+        with self.lock:
+            cur=self.route_recommendation
+            if cur and (not rec_id or cur.get('id')==rec_id):
+                self.route_recommendation=None
+                return {'message':'已关闭路线推荐提示'}
+            return {'message':'当前没有待确认的路线推荐'}
+
     def submit(self,action,payload,key):
         # Brake first, even while another request holds the UI lock for cleanup.
         if action in ('navigation/stop','navigation/finish'):
@@ -895,6 +994,14 @@ class App:
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='voice/stop':
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已停止语音对话','created':time.time(),'result':self.interaction.stop_voice()}
+                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
+            if action=='route/recommend':
+                result=self.recommend_route(payload.get('query',''),payload.get('source','voice'))
+                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
+                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
+            if action=='route/recommendation_dismiss':
+                result=self.dismiss_route_recommendation(payload.get('id'))
+                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if any(j['state'] in ['queued','running'] for j in self.jobs):raise ValueError('上一项操作正在处理，请等待完成')
             job={'id':uuid.uuid4().hex,'action':action,'state':'queued','message':'等待执行','created':time.time()}
@@ -1077,6 +1184,8 @@ class App:
                 skip_script=bool(payload.get('skip_script',False)))
             with self.lock:
                 if job and job.get('navigation_stop_generation',0)!=getattr(self,'navigation_stop_generation',0):raise ValueError('开始请求已被后续停止取消，请重新启动')
+                if action=='navigation/start':
+                    self.route_recommendation=None
                 return self.navigation.start(request,execute=action=='navigation/start')
         if action=='route/simulate':
             if self.running() and self.runtime['kind']=='mapping':raise ValueError('请先结束建图，再模拟已保存路线')
@@ -1317,7 +1426,7 @@ class Handler(BaseHTTPRequestHandler):
             if path!='/api/action':return self.respond(404,{'error':'接口不存在'})
             payload=json.loads(body)
             if not isinstance(payload,dict) or not isinstance(payload.get('payload',{}),dict):raise ValueError('操作内容格式错误')
-            action=payload.get('action');allowed={'odin/reset','mapping/start','localization/start','localization/initial_pose','runtime/stop','map/select','map/prepare','point/record','point/delete','point/update_script','point/perform','route/save','route/create','route/capture','route/finish','route/resume','route/simulate','simulation/pause','simulation/resume','simulation/stop','simulation/ahead_obstacle','simulation/crossing_person','simulation/clear_obstacles','goal/preview','navigation/start','navigation/check','navigation/stop','navigation/end_qa','voice/start','voice/stop','voice/capture_noise','voice/speak','voice/config/save','voice/config/reset','gesture/run','gesture/stop'}
+            action=payload.get('action');allowed={'odin/reset','mapping/start','localization/start','localization/initial_pose','runtime/stop','map/select','map/prepare','point/record','point/delete','point/update_script','point/perform','route/save','route/create','route/capture','route/finish','route/resume','route/simulate','route/recommend','route/recommendation_dismiss','simulation/pause','simulation/resume','simulation/stop','simulation/ahead_obstacle','simulation/crossing_person','simulation/clear_obstacles','goal/preview','navigation/start','navigation/check','navigation/stop','navigation/end_qa','voice/start','voice/stop','voice/capture_noise','voice/speak','voice/config/save','voice/config/reset','gesture/run','gesture/stop'}
             if action not in allowed|{'navigation/continue','light/set','navigation/finish'}:raise ValueError('未知操作')
             key=self.headers.get('Idempotency-Key')
             if not key or len(key)>128:raise ValueError('缺少操作编号，请刷新页面')
