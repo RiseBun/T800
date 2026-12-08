@@ -112,6 +112,7 @@ except Exception:
 
 TTS_CACHE_DIR = Path(_SPEECH_CFG.get("cache_dir", "/home/ubuntu/embuddy_ws/data/tts_cache"))
 SPEAKING_LOCK_FILE = Path("/tmp/embuddy_tour_speaking.lock")
+_PLAY_LOCK = threading.Lock()
 
 
 class _SpeechFinished(Exception):
@@ -290,28 +291,52 @@ class VoiceSpeaker:
             return None
         return self._synthesize_to_file(text.strip())
 
-    def play_wav(self, wav_path: Optional[Path]) -> None:
+    def play_wav(self, wav_path: Optional[Path], cancel_event: Optional[threading.Event] = None) -> None:
         if wav_path is None or not wav_path.is_file():
             return
-        try:
-            SPEAKING_LOCK_FILE.write_text(str(os.getpid()), encoding="utf-8")
-        except OSError:
-            pass
-        try:
-            subprocess.run(["paplay", str(wav_path)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        finally:
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        with _PLAY_LOCK:
+            if cancel_event is not None and cancel_event.is_set():
+                return
             try:
-                SPEAKING_LOCK_FILE.unlink(missing_ok=True)
+                SPEAKING_LOCK_FILE.write_text(str(os.getpid()), encoding="utf-8")
             except OSError:
                 pass
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["paplay", str(wav_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                while proc.poll() is None:
+                    if cancel_event is not None and cancel_event.is_set():
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1.0)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=1.0)
+                        break
+                    time.sleep(0.05)
+            finally:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    SPEAKING_LOCK_FILE.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str, cancel_event: Optional[threading.Event] = None) -> None:
         print(f"[语音播报] {text}", flush=True)
-        if not self.enabled:
+        if not self.enabled or (cancel_event is not None and cancel_event.is_set()):
             return
         wav_path = self._synthesize_to_file(text)
-        self.play_wav(wav_path)
+        self.play_wav(wav_path, cancel_event=cancel_event)
 
 
 class TourGestureController(Node):

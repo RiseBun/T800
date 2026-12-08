@@ -96,10 +96,15 @@ def main():
     assert t800_voice.matches_route_recommend_intent("Can you recommend a tour route and show me around?") is True
     assert t800_voice.matches_route_recommend_intent("PEEK材料的耐温性能怎么样") is False
     rec_text = t800_voice.format_route_recommendation_output(
-        {"route_name": "展厅全景", "stop_count": 3, "reason": "标准路线", "stops": [{"index": 1, "name": "入口", "summary": "欢迎参观"}], "candidates": [{"name": "展厅全景"}]},
+        {"route_name": "展厅全景", "stop_count": 3, "reason": "标准路线", "popup_shown": True, "stops": [{"index": 1, "name": "入口", "summary": "欢迎参观"}], "candidates": [{"name": "展厅全景"}]},
         lang="zh",
     )
-    assert "展厅全景" in rec_text and "Chinese" in rec_text
+    assert "展厅全景" in rec_text and "Chinese" in rec_text and "confirmation button" in rec_text
+    rec_mid_tour = t800_voice.format_route_recommendation_output(
+        {"route_name": "展厅全景", "stop_count": 3, "reason": "标准路线", "popup_shown": False, "stops": [{"index": 1, "name": "入口", "summary": "欢迎参观"}], "candidates": [{"name": "展厅全景"}]},
+        lang="zh",
+    )
+    assert "already in progress" in rec_mid_tour
 
     # Verify local_knowledge path resolver returns a Path object cleanly
     assert isinstance(local_knowledge.CORPUS_PATH, Path)

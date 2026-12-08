@@ -390,9 +390,17 @@ def request_console_route_recommendation(query, console_base=None, timeout=2.5):
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        resp.read()
+        action_resp = json.load(resp)
+    job_id = action_resp.get("job")
     with urllib.request.urlopen(base + "/api/state", timeout=timeout) as resp:
         updated = json.load(resp)
+    if job_id:
+        for job in reversed(updated.get("jobs") or []):
+            if job.get("id") == job_id:
+                rec = (job.get("result") or {}).get("recommendation")
+                if rec is not None:
+                    return rec
+                break
     return updated.get("route_recommendation")
 
 
@@ -415,13 +423,18 @@ def format_route_recommendation_output(rec, lang="en"):
         highlights.append(f"{label} ({summary})" if summary else label)
     candidates = [c.get("name") for c in (rec.get("candidates") or []) if c.get("name")]
     other_note = f" Other available routes: {', '.join(candidates[1:4])}." if len(candidates) > 1 else ""
+    popup_note = (
+        "Tell the visitor about this recommended exhibition route and mention that the confirmation button "
+        "has popped up on the operator console so we can start right after confirmation."
+        if rec.get("popup_shown", True)
+        else "Briefly introduce the exhibition route and highlights to the visitor naturally (a guided tour is already in progress, so do not mention popping up a start confirmation button)."
+    )
     return (
         f"[IMPORTANT: Respond strictly in natural spoken {lang_name}, 2 to 4 concise sentences, no Markdown or symbols.]\n"
         f"Recommended tour route from the current map: '{route_name}' ({stop_count} stops). "
         f"Match reason: {rec.get('reason') or 'complete exhibition route'}. "
         f"Key stops/highlights: {'; '.join(highlights)}.{other_note} "
-        "Tell the visitor about this recommended exhibition route and mention that the confirmation button "
-        "has popped up on the operator console so we can start right after confirmation."
+        f"{popup_note}"
     )
 _ACTIVE_VOICE_CONFIG = None
 _ACTIVE_CONFIG_PATH = None

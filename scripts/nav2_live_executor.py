@@ -923,6 +923,7 @@ def main():
         last_blocked_prompt_at = [0.0]
         last_blocked_prompt_pose = [None]
         blocked_prompt_busy = [False]
+        enroute_prompt_busy = [False]
 
         DEFAULT_QA_START_EN = 'Do you have any questions? Please ask me directly.'
         DEFAULT_QA_END_EN = 'Thank you. Please follow me to the next stop.'
@@ -1082,20 +1083,28 @@ def main():
 
             if not quit_ev.is_set():
                 write_progress(st_idx, 'QA_ENDING', f'站点「{st_name}」问答结束，准备前往下一站…', force=True)
-                try:
-                    import tour_guide_gestures as tgg
-                    spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
-                    spk.speak(end_prompt)
-                except Exception:
-                    pass
-                # Refresh graph & sensors briefly before resuming walking
-                settle_end = time.monotonic() + 1.5
+                def _speak_qa_end():
+                    try:
+                        import tour_guide_gestures as tgg
+                        spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
+                        spk.speak(end_prompt, cancel_event=quit_ev)
+                    except Exception:
+                        pass
+                end_spk_thread = threading.Thread(target=_speak_qa_end, daemon=True)
+                end_spk_thread.start()
+                while end_spk_thread.is_alive() and not quit_ev.is_set():
+                    pump_station_wait()
+                    end_spk_thread.join(timeout=0.05)
+                # Drain queued ROS2 callbacks thoroughly and confirm fresh sensor timestamps + no competitors
+                settle_start = time.monotonic()
+                settle_end = settle_start + 1.5
                 while time.monotonic() < settle_end and not quit_ev.is_set():
+                    pump_station_wait()
                     pump_nav2()
                     graph()
                     with mutex:
                         comps = list((data.get('graph') or {}).get('competitors') or [])
-                    if not comps:
+                    if time.monotonic() - settle_start >= 0.25 and not comps:
                         break
                 with mutex:
                     s_ref = dict(data)
@@ -1104,18 +1113,22 @@ def main():
                 history.clear()
 
         def start_enroute_speech(text):
-            """Non-blocking TTS playback while walking (never touches motion_state or joints)."""
+            """Non-blocking TTS playback while walking (never touches motion_state or joints; cancels on stop)."""
             cleaned = str(text or '').strip()
             if not a.execute or not cleaned:
                 return None
+
+            enroute_prompt_busy[0] = True
 
             def _worker():
                 try:
                     import tour_guide_gestures as tgg
                     spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
-                    spk.speak(cleaned)
+                    spk.speak(cleaned, cancel_event=quit_ev)
                 except Exception:
                     pass
+                finally:
+                    enroute_prompt_busy[0] = False
 
             t = threading.Thread(target=_worker, daemon=True)
             t.start()
@@ -1123,7 +1136,7 @@ def main():
 
         def maybe_speak_blocked_prompt(blocked_since, cur_pose=None):
             prompt_text = _blocked_prompt_for_lang()
-            if not a.execute or not prompt_text or blocked_prompt_busy[0] or blocked_since is None:
+            if not a.execute or not prompt_text or blocked_prompt_busy[0] or enroute_prompt_busy[0] or blocked_since is None:
                 return
             now_b = time.monotonic()
             if now_b - blocked_since < blocked_after_sec:
@@ -1142,7 +1155,7 @@ def main():
                 try:
                     import tour_guide_gestures as tgg
                     spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
-                    spk.speak(prompt_text)
+                    spk.speak(prompt_text, cancel_event=quit_ev)
                 except Exception:
                     pass
                 finally:
@@ -1463,11 +1476,23 @@ def main():
                             enroute_started = True
                             enroute_thread = start_enroute_speech(enroute_text)
                     else:
-                        # RPP stopped publishing (e.g. progress timeout while waiting for a person):
-                        # re-attach cleanly; if still stalled, replan from current pose without aborting tour.
+                        # RPP stopped publishing (e.g. SimpleProgressChecker 10s timeout while yielding to a person).
                         cmd_vel = ZERO
                         run_deadline = min(max_deadline, run_deadline + tick_dt)
-                        if now - last_replan_at >= 0.8:
+                        if av['paused']:
+                            # Never wipe dynamic pedestrian obstacles from costmaps while still paused for a person.
+                            if now < avoidance.bypass_active_until and now - last_replan_at >= 1.5:
+                                last_replan_at = now
+                                with mutex:
+                                    command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
+                                try:
+                                    nav2.start_follow(fixed_path)
+                                except Exception:
+                                    pass
+                                finally:
+                                    with mutex:
+                                        command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
+                        elif now - last_replan_at >= 0.8:
                             last_replan_at = now
                             rpp_abort_streak += 1
                             with mutex:

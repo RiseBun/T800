@@ -940,6 +940,7 @@ class App:
             scored.sort(key=lambda item:(-item['score'],-len(item['stops']),item['name']))
             best=scored[0]
             now=time.time()
+            nav_active=bool(self.navigation.active or self.tour_finish.active)
             rec={
                 'id':uuid.uuid4().hex[:12],
                 'created_at':now,
@@ -952,9 +953,11 @@ class App:
                 'stop_count':len(best['stops']),
                 'stops':best['stops'],
                 'reason':best['reason'],
+                'popup_shown':not nav_active,
                 'candidates':[{'name':c['name'],'stop_count':len(c['stops']),'stops':c['stops'],'reason':c['reason']} for c in scored],
             }
-            self.route_recommendation=rec
+            if not nav_active:
+                self.route_recommendation=rec
             return {'available':True,'recommendation':copy.deepcopy(rec),'message':f"已根据当前地图推荐路线「{best['name']}」（共 {len(best['stops'])} 站）"}
 
     def dismiss_route_recommendation(self,rec_id=None):
