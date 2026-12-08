@@ -1,0 +1,98 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: embuddy/map
+    Background Color: 205; 205; 205
+    Frame Rate: 15
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Name: Observed floor map
+      Enabled: false
+      Topic:
+        Value: /embuddy/map/grid
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Color Scheme: map
+      Alpha: 1
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Compatible grid preview
+      Enabled: true
+      Topic:
+        Value: /embuddy/map/grid_preview
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Style: Flat Squares
+      Size (m): 0.05
+      Position Transformer: XYZ
+      Color Transformer: RGB8
+      Decay Time: 0
+    - Class: rviz_default_plugins/Path
+      Name: Recorded sensor path (not live)
+      Enabled: false
+      Topic:
+        Value: /embuddy/map/recorded_path
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Color: 235; 130; 35
+      Line Style: Lines
+      Line Width: 0.04
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Live Odin sensor localization
+      Enabled: true
+      Topic:
+        Value: /embuddy/localization/display
+        Depth: 10
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Path
+      Name: PREVIEW ONLY - candidate path
+      Enabled: true
+      Topic:
+        Value: /embuddy/navigation/preview_path
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Color: 0; 160; 210
+      Line Style: Lines
+      Line Width: 0.05
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Live obstacle preview
+      Enabled: true
+      Topic:
+        Value: /embuddy/navigation/preview_obstacles
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Style: Flat Squares
+      Size (m): 0.05
+      Position Transformer: XYZ
+      Color Transformer: FlatColor
+      Color: 220; 45; 40
+      Decay Time: 0
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Teaching points - DRAFT
+      Enabled: true
+      Topic:
+        Value: /embuddy/teaching/points
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic: /embuddy/localization/initial_pose_2d
+    - Class: rviz_default_plugins/SetGoal
+      Topic: /embuddy/navigation/preview_goal
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 45
+      X: 2
+      Y: -4
+Window Geometry:
+  Width: 1100
+  Height: 850

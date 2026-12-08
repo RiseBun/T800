@@ -1,0 +1,96 @@
+{
+  "model_commit": "1d2d7601f520f716863c32a83abe9c77b26ee06c",
+  "model_path": "t800/urdf/serial_t800.urdf",
+  "source": "https://github.com/engineai-robotics/engineai_robotics_description",
+  "status": "official_reference_not_verified_on_this_hardware",
+  "joints": [
+    {
+      "joint": "J12_TORSO_YAW",
+      "type": "revolute",
+      "index": 12,
+      "parent": "LINK_BASE",
+      "child": "LINK_WAIST_YAW",
+      "xyz": [
+        0.0,
+        0.0,
+        0.10384
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "joint": "J23_HEAD_PITCH",
+      "type": "revolute",
+      "index": 23,
+      "parent": "LINK_WAIST_YAW",
+      "child": "LINK_HEAD_PITCH",
+      "xyz": [
+        -0.0113,
+        0.0,
+        0.38604
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "joint": "J24_HEAD_YAW",
+      "type": "revolute",
+      "index": 24,
+      "parent": "LINK_HEAD_PITCH",
+      "child": "LINK_HEAD_YAW",
+      "xyz": [
+        0.0,
+        0.0,
+        0.040199
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "joint": "LINK_O2S_IMU_Joint",
+      "type": "fixed",
+      "index": null,
+      "parent": "LINK_HEAD_YAW",
+      "child": "LINK_O2S_IMU",
+      "xyz": [
+        0.051259,
+        -0.02988,
+        0.031395
+      ],
+      "rpy": [
+        0.0,
+        0.13963,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ]
+}

@@ -1,0 +1,326 @@
+{
+  "schema": 1,
+  "status": "official_reference_unverified_no_contact_measurement",
+  "joint_count": 43,
+  "source": "https://github.com/engineai-robotics/engineai_robotics_description",
+  "model_commit": "1d2d7601f520f716863c32a83abe9c77b26ee06c",
+  "urdf_sha256": "259e5d9badc1ebbe59ec54bf1f507d1968d917712ecb9638ec630126d0855420",
+  "foot_chains": {
+    "L": {
+      "joints": [
+        {
+          "joint": "J00_HIP_PITCH_L",
+          "type": "revolute",
+          "index": 0,
+          "parent": "LINK_BASE",
+          "child": "LINK_HIP_PITCH_L",
+          "xyz": [
+            0.0,
+            0.0791811,
+            0.003934
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.9659258,
+            -0.258819
+          ]
+        },
+        {
+          "joint": "J01_HIP_ROLL_L",
+          "type": "revolute",
+          "index": 1,
+          "parent": "LINK_HIP_PITCH_L",
+          "child": "LINK_HIP_ROLL_L",
+          "xyz": [
+            0.0046468,
+            0.0403267,
+            -0.1075171
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J02_HIP_YAW_L",
+          "type": "revolute",
+          "index": 2,
+          "parent": "LINK_HIP_ROLL_L",
+          "child": "LINK_HIP_YAW_L",
+          "xyz": [
+            0.0095706,
+            0.0,
+            -0.0805123
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "joint": "J03_KNEE_PITCH_L",
+          "type": "revolute",
+          "index": 3,
+          "parent": "LINK_HIP_YAW_L",
+          "child": "LINK_KNEE_PITCH_L",
+          "xyz": [
+            -0.0378129,
+            -4.93e-05,
+            -0.2879317
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J04_ANKLE_PITCH_L",
+          "type": "revolute",
+          "index": 4,
+          "parent": "LINK_KNEE_PITCH_L",
+          "child": "LINK_ANKLE_PITCH_L",
+          "xyz": [
+            -0.0027136,
+            0.0,
+            -0.4385989
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J05_ANKLE_ROLL_L",
+          "type": "revolute",
+          "index": 5,
+          "parent": "LINK_ANKLE_PITCH_L",
+          "child": "LINK_ANKLE_ROLL_L",
+          "xyz": [
+            0.0011073,
+            0.0,
+            -0.0379282
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J_FIXED_FOOT_L",
+          "type": "fixed",
+          "index": null,
+          "parent": "LINK_ANKLE_ROLL_L",
+          "child": "LINK_FOOT_L",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "R": {
+      "joints": [
+        {
+          "joint": "J06_HIP_PITCH_R",
+          "type": "revolute",
+          "index": 6,
+          "parent": "LINK_BASE",
+          "child": "LINK_HIP_PITCH_R",
+          "xyz": [
+            0.0,
+            -0.0791811,
+            0.003934
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.9659258,
+            0.258819
+          ]
+        },
+        {
+          "joint": "J07_HIP_ROLL_R",
+          "type": "revolute",
+          "index": 7,
+          "parent": "LINK_HIP_PITCH_R",
+          "child": "LINK_HIP_ROLL_R",
+          "xyz": [
+            0.0046468,
+            -0.0403267,
+            -0.1075171
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J08_HIP_YAW_R",
+          "type": "revolute",
+          "index": 8,
+          "parent": "LINK_HIP_ROLL_R",
+          "child": "LINK_HIP_YAW_R",
+          "xyz": [
+            0.0095706,
+            0.0,
+            -0.0805123
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "joint": "J09_KNEE_PITCH_R",
+          "type": "revolute",
+          "index": 9,
+          "parent": "LINK_HIP_YAW_R",
+          "child": "LINK_KNEE_PITCH_R",
+          "xyz": [
+            -0.0378129,
+            4.93e-05,
+            -0.2879317
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J10_ANKLE_PITCH_R",
+          "type": "revolute",
+          "index": 10,
+          "parent": "LINK_KNEE_PITCH_R",
+          "child": "LINK_ANKLE_PITCH_R",
+          "xyz": [
+            -0.0027136,
+            0.0,
+            -0.4385989
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J11_ANKLE_ROLL_R",
+          "type": "revolute",
+          "index": 11,
+          "parent": "LINK_ANKLE_PITCH_R",
+          "child": "LINK_ANKLE_ROLL_R",
+          "xyz": [
+            0.0011073,
+            0.0,
+            -0.0379282
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "joint": "J_FIXED_FOOT_R",
+          "type": "fixed",
+          "index": null,
+          "parent": "LINK_ANKLE_ROLL_R",
+          "child": "LINK_FOOT_R",
+          "xyz": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rpy": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>embuddy_bringup</name>
+  <version>0.1.0</version>
+  <description>Bringup for Embuddy sensor and mapping preparation</description>
+  <maintainer email="maintainer@example.invalid">Embuddy</maintainer>
+  <license>TODO</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>embuddy_perception</exec_depend>
+  <exec_depend>embuddy_mapping</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

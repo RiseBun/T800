@@ -1,0 +1,97 @@
+{
+  "model_commit": "1d2d7601f520f716863c32a83abe9c77b26ee06c",
+  "model_path": "t800pro/t800pro_43dof/urdf/serial_t800pro.urdf",
+  "source": "https://github.com/engineai-robotics/engineai_robotics_description",
+  "status": "official_reference_not_verified_on_this_hardware",
+  "joint_count": 43,
+  "joints": [
+    {
+      "joint": "J12_TORSO_YAW",
+      "type": "revolute",
+      "index": 12,
+      "parent": "LINK_BASE",
+      "child": "LINK_WAIST_YAW",
+      "xyz": [
+        0.0,
+        0.0,
+        0.1069647
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "joint": "J41_HEAD_PITCH",
+      "type": "revolute",
+      "index": 41,
+      "parent": "LINK_WAIST_YAW",
+      "child": "LINK_HEAD_PITCH",
+      "xyz": [
+        -0.0113,
+        0.0,
+        0.3868533
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "joint": "J42_HEAD_YAW",
+      "type": "revolute",
+      "index": 42,
+      "parent": "LINK_HEAD_PITCH",
+      "child": "LINK_HEAD_YAW",
+      "xyz": [
+        0.0,
+        0.0,
+        0.0400713
+      ],
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "joint": "LINK_O2S_IMU_Joint",
+      "type": "fixed",
+      "index": null,
+      "parent": "LINK_HEAD_YAW",
+      "child": "LINK_O2S_IMU",
+      "xyz": [
+        0.051259,
+        -0.02988,
+        0.031395
+      ],
+      "rpy": [
+        0.0,
+        0.13963,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ]
+}

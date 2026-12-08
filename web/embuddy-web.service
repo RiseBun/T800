@@ -1,0 +1,16 @@
+[Unit]
+Description=Embuddy robot web console
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ubuntu/embuddy_ws
+ExecStart=/bin/bash /home/ubuntu/embuddy_ws/scripts/web_console.sh
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

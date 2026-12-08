@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.8)
+project(embuddy_command_writer)
+find_package(ament_cmake REQUIRED)
+foreach(dep rclcpp std_msgs nav_msgs sensor_msgs interface_protocol embuddy_navigation_interfaces)
+  find_package(${dep} REQUIRED)
+endforeach()
+add_executable(command_writer src/command_writer.cpp)
+target_compile_features(command_writer PUBLIC cxx_std_17)
+target_compile_options(command_writer PRIVATE -Wall -Wextra -Wpedantic)
+ament_target_dependencies(command_writer rclcpp std_msgs nav_msgs sensor_msgs embuddy_navigation_interfaces)
+# Factory interface_protocol exports its Python generator link paths from a
+# cross-compile sysroot. Use only the C++ message/type-support targets here.
+target_link_libraries(command_writer interface_protocol::interface_protocol__rosidl_typesupport_cpp)
+target_include_directories(command_writer PRIVATE ${interface_protocol_INCLUDE_DIRS})
+install(TARGETS command_writer DESTINATION lib/${PROJECT_NAME})
+ament_package()

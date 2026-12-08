@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>embuddy_command_writer</name><version>0.1.0</version>
+  <description>Independent C++ lease writer, restricted to synthetic localhost ROS79</description>
+  <maintainer email="maintainer@example.invalid">Embuddy</maintainer><license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend><depend>std_msgs</depend><depend>nav_msgs</depend><depend>sensor_msgs</depend>
+  <depend>interface_protocol</depend><depend>embuddy_navigation_interfaces</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

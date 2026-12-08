@@ -1,0 +1,42 @@
+# ROS2 / colcon build artifacts
+build/
+install/
+log/
+
+# Python caches & editors
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Backups & temporary files
+*.bak
+*.bak.*
+*.tmp
+*.orig
+
+# Secrets & credentials (NEVER commit)
+.dashscope_key
+.zenative_env
+*.key
+*.pem
+data/web_console/voice_config.json
+
+# Runtime data, maps, recordings, caches & binaries
+data/
+voice-recordings/
+*.pcd
+*.pgm
+*.mcap
+*.db3
+*.wav
+*.mp3
+*.so
+*.tar.gz
+*.zip

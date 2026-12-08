@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "enabled": true,
+  "coordinate_reference": "odin_imu",
+  "forward_min_m": 0.75,
+  "forward_max_m": 1.4,
+  "lateral_abs_max_m": 1.25,
+  "height_below_m": 0.35
+}

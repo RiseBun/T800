@@ -1,0 +1,4 @@
+{
+  "ignore_low_obstacles": true,
+  "ignore_below_m": 0.25
+}

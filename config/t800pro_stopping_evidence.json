@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "product": "t800pro",
+  "machine_sha256": "b1f3e6e33c6b7072d7e34f24c31752b5928f5581ca700f85817219c5d9bfcb82",
+  "motion_mode": "rl_basic",
+  "input_window_sec": 2.8,
+  "uncertainty_m": 0.15,
+  "min_supported_dose": 1.5,
+  "max_observed_speed_m_s": 0.8850734920577071,
+  "commissioned": false,
+  "scope": "Attended body-pose stop records, including separate fresh stationary observation; empirical envelope, not certified",
+  "samples": [
+    {
+      "source": "current_point_execute_1795850842711857200/result.json",
+      "source_sha256": "26660644622678ee36a08fd28bd7cbcf24f7e4c8d6f5b359a0baa298aefbb6d9",
+      "command_dose": 2.6599999999999566,
+      "speed_m_s": 0.7602284137754015,
+      "residual_m": 1.1850576317459862
+    },
+    {
+      "source": "current_point_execute_1795852682435307400/result.json",
+      "source_sha256": "a565d94693abb0b1ea9b38cbb63dc6a44db61ca980b54dc2d255890fee4f8a01",
+      "command_dose": 2.2410014224040866,
+      "speed_m_s": 0.3906873994271372,
+      "residual_m": 1.0465479190873894
+    },
+    {
+      "source": "live_point_result_1795854372593783900/result.json",
+      "source_sha256": "f5923109aea151800e26fba3dca52864c86ec47ab7d63df0fcf46bfa38ebd4a2",
+      "command_dose": 2.066815616567584,
+      "speed_m_s": 0.323288145229104,
+      "residual_m": 1.1456096282878065
+    },
+    {
+      "source": "route_reports_1795858239337451600\\1795858168412984140_320905\\001_execute.json",
+      "source_sha256": "18533207acefd9e84861144167f030306ddef607000d920c3faee6c91e8683b9",
+      "stop_observation": "route_stop_observation_1795858519498956400\\stop.json",
+      "stop_observation_sha256": "c1f147e874fd699be875c2e06e69993d3c0ae8e69a902812f867c610837cbf45",
+      "operator_confirmed_stationary_no_reposition": true,
+      "command_dose": 2.659999999999309,
+      "speed_m_s": 0.8850734920577071,
+      "residual_m": 1.2008137420971488
+    }
+  ]
+}
