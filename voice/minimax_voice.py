@@ -420,11 +420,11 @@ def record_utterance_vad(
     max_utterance_sec: float = 18.0,
     idle_timeout: float | None = None,
 ) -> tuple[bytes | None, float | None]:
-    """Capture one spoken utterance from WarmMicrophone using adaptive RMS energy VAD."""
+    """Capture one spoken utterance from WarmMicrophone (~100 ms batched chunks) using adaptive RMS VAD."""
     import numpy as np
 
     capture.begin()
-    pre_roll: deque[bytes] = deque(maxlen=15)  # ~300 ms pre-roll at 20 ms/frame
+    pre_roll: deque[bytes] = deque(maxlen=4)  # ~400 ms pre-roll at ~100 ms/chunk
     frames: list[bytes] = []
     started = False
     speech_hits = 0
@@ -440,7 +440,7 @@ def record_utterance_vad(
             now = time.monotonic()
             if not started and idle_timeout is not None and now - wait_started >= idle_timeout:
                 return None, None
-            chunk = capture.read(timeout=0.15)
+            chunk = capture.read()
             if chunk is None:
                 if started and last_voice_at is not None and (now - last_voice_at) >= silence_sec:
                     break
@@ -455,7 +455,7 @@ def record_utterance_vad(
                 pre_roll.append(chunk)
                 if rms >= threshold:
                     speech_hits += 1
-                    if speech_hits >= 3:
+                    if speech_hits >= 2:
                         started = True
                         speech_started_at = now
                         last_voice_at = now
@@ -464,7 +464,7 @@ def record_utterance_vad(
                         print("已检测到讲话。", flush=True)
                 else:
                     speech_hits = 0
-                    noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 600.0)
+                    noise_floor = 0.90 * noise_floor + 0.10 * min(rms, 600.0)
             else:
                 frames.append(chunk)
                 if rms >= max(340.0, noise_floor * 2.2):
@@ -686,32 +686,38 @@ def run_wake_dialogue(
     enable_recording: bool = False,
 ) -> None:
     """Wake-word continuous dialogue loop backed by MiniMax streaming LLM + WS TTS."""
+    print("正在加载本地唤醒词模型…", flush=True)
+    wake_spotter = tv.create_keyword_spotter(wake_model_dir)
     with ExitStack() as devices:
         source, mic, speaker, barge_mic = devices.enter_context(
             tv.echo_cancel_devices(source, sink, barge_aec=barge_aec)
         )
-        source_profile, mic_profile = tv.load_tour_noise_profiles(
-            tv.tour_noise_profile_path(tv._ACTIVE_CONFIG_PATH), source, mic
+        wake_profiles, mic_profile = tv.load_tour_noise_profiles(
+            tv.tour_noise_profile_path(tv._ACTIVE_CONFIG_PATH), source, mic, wake=True
         )
         tv.report_dialogue_noise(mic_profile)
         if enable_recording:
             devices.enter_context(tv.diagnostic_recording(mic, record_dir, profile=mic_profile))
+            if barge_mic is not None and barge_mic != mic:
+                devices.enter_context(tv.diagnostic_recording(barge_mic, record_dir / "barge-in", raw=True))
         else:
             print("唤醒语音对话（MiniMax）：后台联调录音已关闭。", flush=True)
-        watcher = devices.enter_context(
-            tv.wake_watcher(wake_model_dir, barge_mic, profile=source_profile)
-        ) if barge_mic else None
+        watcher = None
+        if barge_mic is not None:
+            barge_spotter = tv.create_keyword_spotter(wake_model_dir, threshold=tv.BARGE_KEYWORD_THRESHOLD)
+            barge_profiles = {0: mic_profile} if barge_mic == mic and mic_profile is not None else None
+            watcher = (barge_spotter, barge_mic, barge_profiles)
         capture = devices.enter_context(tv.WarmMicrophone(mic, mic_profile))
-
-        print(f"正在加载本地唤醒词模型：{wake_model_dir}", flush=True)
-        detector, keywords = tv.load_wake_detector(wake_model_dir)
-        wake_labels = " / ".join(keywords)
-        print(f"MiniMax 语音对话引擎已就绪（LLM={voice_cfg.get('minimax_llm_model')}, TTS={voice_cfg.get('minimax_tts_model')}）。", flush=True)
+        print(
+            f"MiniMax 语音对话引擎已就绪（LLM={voice_cfg.get('minimax_llm_model')}, TTS={voice_cfg.get('minimax_tts_model')}）。",
+            flush=True,
+        )
 
         while True:
-            print(f"待唤醒：对着麦克风说“{wake_labels}”。", flush=True)
-            word = tv.wait_for_wake(detector, source, profile=source_profile)
-            print(f"已唤醒「{word}」。", flush=True)
+            keyword = tv.wait_for_keyword(wake_spotter, source, profiles=wake_profiles)
+            if not tv.is_wake_match(keyword):
+                continue
+            print(f"已唤醒「{keyword}」。", flush=True)
             if zenative_agent is not None:
                 zenative_agent.reset_conversation()
             tv.say_hello(speaker, watcher)

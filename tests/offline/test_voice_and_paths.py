@@ -63,7 +63,11 @@ def main():
         assert reset_cfg["voice_provider"] == "dashscope"
         assert reset_cfg["minimax_api_key"] == "dummy-test-key"
 
-    # Verify MiniMax helper utilities offline
+    # Verify MiniMax helper utilities & t800_voice attribute contracts offline
+    import re
+    mm_src = (root / "voice" / "minimax_voice.py").read_text(encoding="utf-8")
+    for attr in sorted(set(re.findall(r"\btv\.([A-Za-z_][A-Za-z0-9_]*)", mm_src))):
+        assert hasattr(t800_voice, attr), f"minimax_voice references missing t800_voice.{attr}"
     assert minimax_voice.minimax_ws_tts_url("https://api.minimaxi.com") == "wss://api.minimaxi.com/ws/v1/t2a_v2"
     assert minimax_voice.minimax_chat_url("https://api.minimaxi.com") == "https://api.minimaxi.com/v1/chat/completions"
     assert minimax_voice.clean_spoken_text("<think>internal</think>Hello **world**!") == "Hello world!"
