@@ -45,7 +45,7 @@ class GlobalRegistration:
             raise ValueError('Build FPFH helper first: bash ~/embuddy_ws/scripts/build_global_registration.sh')
         self.target = voxel_sample(registration.points, .20, 60000)
         self.cancelled = threading.Event()
-        self.planar = PlanarCandidates(registration.points,bundle) if enable_planar else None
+        self.planar = PlanarCandidates(registration.points,bundle,ignore_zones=getattr(registration,'ignore_zones',None)) if enable_planar else None
 
     def feature_candidates(self,source):
         with tempfile.TemporaryDirectory(prefix='embuddy_global_') as temp:

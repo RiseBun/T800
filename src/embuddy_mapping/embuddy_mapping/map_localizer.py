@@ -20,6 +20,7 @@ from std_srvs.srv import Trigger
 
 from embuddy_mapping.cloud_accumulator import xyz_view
 from embuddy_mapping.cloud_exclusion import processing_topic,FILTERED_TOPIC,load_policy,signature
+from embuddy_mapping.ignore_zones import load_ignore_zones
 from embuddy_mapping.registration import MapRegistration, load_pcd, pose_matrix, transform_points
 from embuddy_mapping.global_registration import GlobalRegistration, record_search
 
@@ -127,7 +128,8 @@ class MapLocalizer(Node):
                                               for row in csv.DictReader(stream)])
                     heights = positions @ np.array(self.bundle['floor_normal']) + self.bundle['floor_offset']
                     self.initial_height = float(np.median(heights))
-            self.registration = MapRegistration(load_pcd(path))
+            ignore_zones = load_ignore_zones(Path(bundle_path).parent) if bundle_path else load_ignore_zones(path.parent)
+            self.registration = MapRegistration(load_pcd(path), ignore_zones=ignore_zones)
             if self.cfg['automatic_global']:
                 self.global_registration = GlobalRegistration(self.registration,self.cfg['global_executable'],self.bundle)
             self.cfg['map_path'] = str(path.resolve())
@@ -346,6 +348,7 @@ class MapLocalizer(Node):
                   'automatic_global': self.cfg['automatic_global'],
                   'global_metrics': self.global_metrics,
                   'method': 'floor_correlative_or_fpfh_then_icp' if self.cfg['automatic_global'] else 'prior_assisted_local_icp',
+                  'ignore_zone_count': len(self.registration.ignore_zones) if self.registration else 0,
                   'navigation_ready': False,
                   'sensor_stamp_ns': self.stamp_ns(self.last_odom[0]) if self.last_odom else None}
         self.status_pub.publish(String(data=json.dumps(status)))

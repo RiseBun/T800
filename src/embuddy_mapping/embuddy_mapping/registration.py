@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
+from .ignore_zones import normalize_ignore_zones, points_in_ignore_zones
 
 
 def transform_points(points, transform):
@@ -78,10 +79,11 @@ def load_pcd(path):
 
 
 class MapRegistration:
-    def __init__(self, points, voxel_size=0.08):
+    def __init__(self, points, voxel_size=0.08, ignore_zones=None):
         self.points = voxel_sample(points, voxel_size)
         if len(self.points) < 300:
             raise ValueError('Map needs at least 300 valid voxels')
+        self.ignore_zones = normalize_ignore_zones(ignore_zones or [])
         self.tree = cKDTree(self.points)
         # PCA normal estimates support rejecting featureless floors/walls.
         _, indices = self.tree.query(self.points, k=12, workers=1)
@@ -102,8 +104,11 @@ class MapRegistration:
         for distance in (0.75, 0.35, 0.18):
             for _ in range(18):
                 moved = transform_points(source, transform)
+                active = ~points_in_ignore_zones(moved, self.ignore_zones) if self.ignore_zones else np.ones(len(moved), dtype=bool)
+                if active.sum() < 100:
+                    return transform, dict(result, reason='Too few static points outside ignore zones')
                 distances, matches = self.tree.query(moved, workers=1)
-                valid = distances < distance
+                valid = active & (distances < distance)
                 if valid.sum() < 100:
                     return transform, dict(result, reason='Insufficient map overlap')
                 # Trim the worst 10% to limit people and other changing geometry.
@@ -122,9 +127,16 @@ class MapRegistration:
                 if np.linalg.norm(step[:3, 3]) < 0.0005 and Rotation.from_matrix(rotation).magnitude() < 0.0005:
                     break
         moved = transform_points(source, transform)
+        ignored = points_in_ignore_zones(moved, self.ignore_zones) if self.ignore_zones else np.zeros(len(moved), dtype=bool)
+        active = ~ignored
+        active_count = int(active.sum())
+        min_active = max(300, int(0.25 * len(source)))
+        if active_count < min_active:
+            return transform, dict(result, reason='Too few static points outside ignore zones',
+                                   ignored_points=int(ignored.sum()), active_points=active_count)
         distances, matches = self.tree.query(moved, workers=1)
-        inliers = distances < 0.18
-        overlap = float(inliers.mean())
+        inliers = active & (distances < 0.18)
+        overlap = float(inliers.sum() / active_count)
         rmse = float(np.sqrt(np.mean(distances[inliers] ** 2))) if inliers.any() else float('inf')
         normal_inliers = inliers & self.normal_valid[matches]
         observability = 0.0
@@ -137,7 +149,7 @@ class MapRegistration:
             observability = float(max(0, eigenvalues[0]) / max(eigenvalues[-1], 1e-12))
         correction = transform @ np.linalg.inv(initial)
         # Measure correction at the observed scene, independent of world origin.
-        shift = float(np.linalg.norm(moved.mean(axis=0) - transform_points(source, initial).mean(axis=0)))
+        shift = float(np.linalg.norm(moved[active].mean(axis=0) - transform_points(source[active], initial).mean(axis=0)))
         angle = float(Rotation.from_matrix(correction[:3, :3]).magnitude())
         reason = ''
         if overlap < min_overlap:
@@ -149,5 +161,6 @@ class MapRegistration:
         elif shift > max_correction_m or angle > max_correction_rad:
             reason = 'Correction exceeds local initialization range'
         result.update(accepted=not reason, reason=reason, overlap=overlap, rmse_m=rmse,
-                      observability=observability, correction_m=shift, correction_rad=angle)
+                      observability=observability, correction_m=shift, correction_rad=angle,
+                      ignored_points=int(ignored.sum()), active_points=active_count)
         return transform, result

@@ -3,6 +3,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation,distance_transform_edt
 from scipy.spatial.transform import Rotation
 from .registration import voxel_sample
+from .ignore_zones import grid_ignore_masks, normalize_ignore_zones
 
 
 def floor_plane(points,sensor=None):
@@ -38,8 +39,10 @@ def floor_plane(points,sensor=None):
 
 
 class PlanarCandidates:
-    def __init__(self,points,bundle=None):
+    def __init__(self,points,bundle=None,ignore_zones=None):
         self.points=voxel_sample(points,.20,60000);self.resolution=.25
+        self.ignore_zones=normalize_ignore_zones(ignore_zones or [])
+        self.ignore_masks=None
         height=(bundle or {}).get('reference_sensor_height_m')
         self.reference_height=float(height) if height is not None and np.isfinite(height) and .6<float(height)<2.5 else None
         self.plane=None
@@ -63,11 +66,14 @@ class PlanarCandidates:
         select=(xx%2==0)&(yy%2==0)
         self.centers=self.origin+(np.column_stack((xx[select],yy[select]))+.5)*self.resolution
         self.fields=[]
-        for lo,hi in ((.25,.85),(.85,1.6),(1.6,2.5)):
+        band_ranges=((.25,.85),(.85,1.6),(1.6,2.5))
+        for lo,hi in band_ranges:
             occupied=np.zeros_like(floor);xy=cells(self.points[(heights>=lo)&(heights<hi)])
             occupied[xy[:,1],xy[:,0]]=True
             dist=distance_transform_edt(~occupied)*self.resolution if len(xy) else np.full(floor.shape,4.)
             self.fields.append(np.exp(-np.minimum(dist,2)**2/(2*.35**2)).astype(np.float32))
+        if self.ignore_zones:
+            self.ignore_masks=grid_ignore_masks(self.origin,self.resolution,self.width,self.height,self.plane,band_ranges,self.ignore_zones)
 
     def propose(self,points,sensor,cancelled):
         if self.plane is None:return None,{'planar_reason':'No reliable map floor'}
@@ -89,6 +95,8 @@ class PlanarCandidates:
         sample=np.concatenate(pieces);bands=np.array(bands)
         hypotheses=[]
         fields=np.stack(self.fields)
+        ignore_masks=self.ignore_masks
+        min_active=max(60,int(.25*len(sample)))
         for angle in np.arange(36)*np.pi/18:
             if cancelled.is_set():raise RuntimeError('Global search cancelled')
             rotation=Rotation.from_rotvec(nt*angle).as_matrix()@level
@@ -99,7 +107,15 @@ class PlanarCandidates:
                 xy=np.floor((centers[:,None,:]+relative[None,:,:2]-self.origin)/self.resolution).astype(int)
                 inside=(xy[:,:,0]>=0)&(xy[:,:,0]<self.width)&(xy[:,:,1]>=0)&(xy[:,:,1]<self.height)
                 xx=np.clip(xy[:,:,0],0,self.width-1);yy=np.clip(xy[:,:,1],0,self.height-1)
-                scores.extend(np.mean(fields[bands[None,:],yy,xx]*inside,axis=1).tolist())
+                if ignore_masks is not None:
+                    ignored=ignore_masks[bands[None,:],yy,xx]
+                    active=~ignored
+                    active_count=np.sum(active,axis=1)
+                    raw_sum=np.sum(fields[bands[None,:],yy,xx]*inside*active,axis=1)
+                    batch_scores=np.where(active_count>=min_active,raw_sum/np.maximum(active_count,1),0.0)
+                    scores.extend(batch_scores.tolist())
+                else:
+                    scores.extend(np.mean(fields[bands[None,:],yy,xx]*inside,axis=1).tolist())
             scores=np.asarray(scores)
             for i in np.argsort(scores)[-8:]:hypotheses.append((float(scores[i]),self.centers[i],angle,rotation))
         hypotheses.sort(key=lambda row:row[0],reverse=True)

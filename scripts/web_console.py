@@ -22,6 +22,7 @@ from odin_recovery import OdinRecovery
 from mapping_readiness import SensorReadiness
 from route_execution import RouteExecution,route_snapshot
 from embuddy_mapping.cloud_exclusion import FILTERED_TOPIC
+from embuddy_mapping.ignore_zones import load_ignore_zones
 from voice_config import default_config_path,find_voice_processes,load_voice_config,parse_wake_words,reset_voice_config,save_voice_config,stop_competing_voice_processes,voice_process_env
 
 GESTURE_CATALOG=[
@@ -799,8 +800,9 @@ class App:
             if scene['obstacles'] and scene['obstacles']['frame']!=bundle.get('frame_id'):scene['obstacles']=None
             if scene['uncertain'] and scene['uncertain']['frame']!=bundle.get('frame_id'):scene['uncertain']=None
             if scene['sensor'] and scene['sensor']['frame']!='device0/odom':scene['sensor']=None
-            points=[];routes=[];store_error=None
+            points=[];routes=[];ignore_zones=[];store_error=None
             if entry:
+                ignore_zones=load_ignore_zones(entry['path'])
                 try:
                     store=WaypointStore(entry['path']);points=store.read('points')['points'];routes=store.read('routes')['routes']
                 except (ValueError,OSError) as error:store_error=str(error)
@@ -854,7 +856,7 @@ class App:
                     sc['target_name']=str(navigation.get('target_name') or '') if live_nav else ''
             return {'csrf':self.token,'selected':self.selected,'maps':[{k:v for k,v in item.items() if k not in ['path','bundle']} for item in self.catalog.values()],
                 'runtime':runtime,'mapping':mapping,'localization':local,'localized':localized,'body':body,'preview':preview,
-                'scene':scene,'points':points,'routes':routes,'sessions':sessions[:100],'jobs':copy.deepcopy(self.jobs[-12:]),'simulation':simulation,
+                'scene':scene,'points':points,'routes':routes,'ignore_zones':ignore_zones,'sessions':sessions[:100],'jobs':copy.deepcopy(self.jobs[-12:]),'simulation':simulation,
                 'capture_ready':capture_ready,'routes_ready':routes_ready,'routes_reason':routes_reason,'route_map':route_map,
                 'navigation':navigation,'navigation_ready':bool(nav_enabled and routes_ready and not simulation and not self.navigation.active),
                 'navigation_reason':nav_reason,
