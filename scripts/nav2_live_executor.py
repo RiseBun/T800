@@ -1436,10 +1436,11 @@ def main():
                         if not enroute_pause_ev.is_set():
                             enroute_pause_ev.set()
                         run_deadline = min(max_deadline, run_deadline + tick_dt)
-                        maybe_speak_blocked_prompt(av['blocked_since'], cur_pose=pose)
+                        if front_hit:
+                            maybe_speak_blocked_prompt(av['blocked_since'], cur_pose=pose)
                         write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，已停稳礼让')
                         if av['trigger_bypass']:
-                            avoidance.activate_bypass(now)
+                            avoidance.note_bypass_attempt(now)
                             with mutex:
                                 command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
                             try:
@@ -1464,6 +1465,7 @@ def main():
                                     nav2.clear_costmaps()
                                     write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」侧方净空不足（{min_detour_clr:.2f}m），原地礼让等待')
                                 else:
+                                    avoidance.activate_bypass(time.monotonic())
                                     fixed_path = detour_path
                                     path_xy = detour_xy
                                     with mutex:
@@ -1573,8 +1575,19 @@ def main():
                                     path_xy = [[p.pose.position.x, p.pose.position.y] for p in fixed_path.poses]
                                     with mutex:
                                         report['planned_path'] = path_xy
-                                    write_progress(st_idx, 'NAV2_FOLLOWING', f'已从当前位置重新规划避开障碍，继续前往站点「{st_name}」')
-                                nav2.start_follow(fixed_path)
+                                    replan_yaw = _path_initial_yaw(path_xy, pose[2], look_m=0.80)
+                                    if abs(wrap_angle(replan_yaw - pose[2])) > math.radians(25.0):
+                                        nav2.cancel_follow()
+                                        depart_yaw = replan_yaw
+                                        depart_align_deadline = time.monotonic() + 8.0
+                                        turn_ctrl.reset()
+                                        phase = 'DEPART_ALIGN'
+                                        write_progress(st_idx, 'DEPART_ALIGN', f'已重新规划路径，先原地转向对准新方向', force=True)
+                                    else:
+                                        write_progress(st_idx, 'NAV2_FOLLOWING', f'已从当前位置重新规划避开障碍，继续前往站点「{st_name}」')
+                                        nav2.start_follow(fixed_path)
+                                else:
+                                    nav2.start_follow(fixed_path)
                             except Exception:
                                 nav2.clear_costmaps()
                             finally:

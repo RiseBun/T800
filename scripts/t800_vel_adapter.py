@@ -360,6 +360,10 @@ class PedestrianAvoidanceState:
         self.last_bypass_attempt_at = 0.0
         self._need_post_bypass_clear = False
 
+    def note_bypass_attempt(self, now):
+        """Record a bypass attempt for retry pacing without arming obstacle/pivot window."""
+        self.last_bypass_attempt_at = float(now)
+
     def activate_bypass(self, now):
         self.bypass_active_until = max(self.bypass_active_until, float(now) + self.bypass_window_sec)
         self.last_bypass_attempt_at = float(now)

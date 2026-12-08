@@ -79,9 +79,12 @@ def main():
     # 3. Still blocked at 4.0s (< 5.0s): must keep holding in place without triggering bypass
     st_hold = av.update(6.16, True)
     assert st_hold["paused"] is True and st_hold["trigger_bypass"] is False
-    # 4. Persistent block >= 5.0s triggers bypass; during bypass window in-place pivot is allowed while vx stays 0
+    # 4. Persistent block >= 5.0s triggers bypass; rejected attempt paces retry without arming pivot window
     st_bp = av.update(7.25, True)
     assert st_bp["paused"] is True and st_bp["trigger_bypass"] is True
+    av.note_bypass_attempt(7.25)
+    assert av.update(7.40, True)["trigger_bypass"] is False
+    assert av.filter_velocity((0.55, 0.10, -0.45), 7.40) == t800_vel_adapter.ZERO
     av.activate_bypass(7.25)
     assert av.update(7.40, True)["trigger_bypass"] is False  # respects bypass_retry_sec
     assert av.filter_velocity((0.55, 0.10, -0.45), 7.40) == (0.0, 0.0, -0.45)

@@ -319,6 +319,7 @@ class VoiceSpeaker:
         rewind_bytes = (int(bytes_per_sec * 0.30) // frame_bytes) * frame_bytes
         pos = 0
         total = len(pcm)
+        broken_pipe_retries = 0
 
         while pos < total:
             if cancel_event is not None and cancel_event.is_set():
@@ -377,7 +378,11 @@ class VoiceSpeaker:
                         try:
                             proc.stdin.write(pcm[pos:end])
                         except BrokenPipeError:
+                            broken_pipe_retries += 1
+                            if broken_pipe_retries >= 3:
+                                return
                             break
+                        broken_pipe_retries = 0
                         pos = end
                         # 保持 1x 实时节流（仅预留 ~0.18s 缓冲），确保暂停即时响应且断点精确
                         target_t = seg_started_at + (pos - seg_start_pos) / float(bytes_per_sec) - 0.18
