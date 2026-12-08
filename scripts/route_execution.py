@@ -190,7 +190,7 @@ class RouteExecution:
                     if self.cancel.wait(.1):
                         self.reap_process_group(process)
                         break
-                    if Path('/tmp/embuddy_qa_active.flag').exists() or station_wait_current(self.root,self.data['id']):
+                    if Path('/tmp/embuddy_qa_active.flag').exists() or station_wait_current(self.root,self.data['id']) or self.data.get('controller_state')=='WAITING_PERSON':
                         deadline+=time.monotonic()-last_budget_at
                     last_budget_at=time.monotonic()
                     if time.monotonic()>deadline:

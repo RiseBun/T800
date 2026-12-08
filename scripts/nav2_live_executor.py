@@ -1435,7 +1435,9 @@ def main():
                     if av['paused']:
                         if not enroute_pause_ev.is_set():
                             enroute_pause_ev.set()
-                        run_deadline = min(max_deadline, run_deadline + tick_dt)
+                        # Keep extending mission deadline indefinitely while yielding in place to pedestrians
+                        run_deadline += tick_dt
+                        max_deadline = max(max_deadline, run_deadline)
                         if av.get('wait_timed_out'):
                             leg_outcome = 'STOPPED'
                             leg_reason = f'站点「{st_name}」前方行人持续遮挡满 {int(round(avoidance.max_wait_sec))} 秒，已安全原地停稳'

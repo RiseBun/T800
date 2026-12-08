@@ -52,7 +52,7 @@ adapter:
 avoidance:
   enabled: true
   bypass_enabled: false
-  stop_on_timeout: true
+  stop_on_timeout: false
   max_wait_sec: 10.0
   front_min_m: 0.45
   front_max_m: 1.35

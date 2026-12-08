@@ -63,9 +63,10 @@ def main():
     assert nav_cfg["adapter"]["max_cmd_x"] >= nav_cfg["adapter"]["min_cmd_x"]
     assert nav_cfg["avoidance"]["enabled"] is True
     assert nav_cfg["avoidance"]["bypass_enabled"] is False
+    assert nav_cfg["avoidance"]["stop_on_timeout"] is False
     assert nav_cfg["avoidance"]["max_wait_sec"] == 10.0
 
-    # Verify PedestrianAvoidanceState: stop-only hold up to 10s, zero active bypass/pivot, clean resume on clear
+    # Verify PedestrianAvoidanceState: stop-only unlimited wait, zero active bypass/pivot, clean resume on clear
     av = t800_vel_adapter.PedestrianAvoidanceState(nav_cfg["avoidance"])
     # 1. Transient 2-frame lidar noise must NOT pause walking
     assert av.update(1.00, True)["paused"] is False
@@ -77,19 +78,16 @@ def main():
     st = av.update(2.16, True)
     assert st["paused"] is True and st["trigger_bypass"] is False and st["wait_timed_out"] is False
     assert av.filter_velocity((0.60, 0.0, 0.25), 2.16) == t800_vel_adapter.ZERO
-    # 3. Still blocked at 9.5s (< 10.0s): keeps holding ZERO, never triggers bypass, not timed out yet
-    st_hold = av.update(11.66, True)
+    # 3. Still blocked past 10s (even 60s): keeps holding ZERO indefinitely without bypass or tour abort
+    st_hold = av.update(62.25, True)
     assert st_hold["paused"] is True and st_hold["trigger_bypass"] is False and st_hold["wait_timed_out"] is False and st_hold["mark_obstacles"] is False
-    assert av.filter_velocity((0.55, 0.10, -0.45), 11.66) == t800_vel_adapter.ZERO
-    # 4. Blocked >= 10.0s: emits wait_timed_out=True and STILL never triggers bypass
-    st_to = av.update(12.25, True)
-    assert st_to["paused"] is True and st_to["trigger_bypass"] is False and st_to["wait_timed_out"] is True
-    # 5. Corridor clears for 4 frames -> resumes normal velocity cleanly
-    for t in (13.00, 13.08, 13.16):
+    assert av.filter_velocity((0.55, 0.10, -0.45), 62.25) == t800_vel_adapter.ZERO
+    # 4. Corridor clears for 4 frames -> resumes normal velocity cleanly
+    for t in (63.00, 63.08, 63.16):
         assert av.update(t, False)["paused"] is True
-    st_clr = av.update(13.24, False)
+    st_clr = av.update(63.24, False)
     assert st_clr["paused"] is False and st_clr["wait_timed_out"] is False
-    assert av.filter_velocity((0.55, 0.0, 0.10), 13.24) == (0.55, 0.0, 0.10)
+    assert av.filter_velocity((0.55, 0.0, 0.10), 63.24) == (0.55, 0.0, 0.10)
 
     # Verify tight-turn velocity adapter & detour wall clearance guard
     assert nav_cfg["global_costmap"]["robot_radius"] >= 0.55

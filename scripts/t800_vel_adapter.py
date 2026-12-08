@@ -63,7 +63,7 @@ DEFAULT_CONFIG = {
     'avoidance': {
         'enabled': True,
         'bypass_enabled': False,
-        'stop_on_timeout': True,
+        'stop_on_timeout': False,
         'max_wait_sec': 10.0,
         'front_min_m': 0.45,
         'front_max_m': 1.35,
@@ -347,7 +347,7 @@ class PedestrianAvoidanceState:
             c.update({k: v for k, v in cfg.items() if v is not None})
         self.enabled = bool(c['enabled'])
         self.bypass_enabled = bool(c.get('bypass_enabled', False))
-        self.stop_on_timeout = bool(c.get('stop_on_timeout', True))
+        self.stop_on_timeout = bool(c.get('stop_on_timeout', False))
         self.max_wait_sec = max(1.0, float(c.get('max_wait_sec', c.get('bypass_after_sec', 10.0))))
         self.trigger_frames = max(1, int(c['trigger_frames']))
         self.clear_frames = max(1, int(c['clear_frames']))
