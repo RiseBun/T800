@@ -1436,9 +1436,17 @@ def main():
                         if not enroute_pause_ev.is_set():
                             enroute_pause_ev.set()
                         run_deadline = min(max_deadline, run_deadline + tick_dt)
+                        if av.get('wait_timed_out'):
+                            leg_outcome = 'STOPPED'
+                            leg_reason = f'站点「{st_name}」前方行人持续遮挡满 {int(round(avoidance.max_wait_sec))} 秒，已安全原地停稳'
+                            with mutex:
+                                command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
+                                report.update(outcome='STOPPED', reason=leg_reason)
+                            write_progress(st_idx, 'STOPPED', leg_reason, force=True)
+                            break
                         if front_hit:
                             maybe_speak_blocked_prompt(av['blocked_since'], cur_pose=pose)
-                        write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，已停稳礼让')
+                        write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，原地停稳礼让中')
                         if av['trigger_bypass']:
                             avoidance.note_bypass_attempt(now)
                             with mutex:
@@ -1686,7 +1694,8 @@ def main():
                         ev_log = {k: v for k, v in ev.items() if k != 'path'}
                         report['events'].append(ev_log)
 
-            enroute_pause_ev.clear()
+            if leg_outcome == 'SUCCEEDED':
+                enroute_pause_ev.clear()
             with mutex:
                 command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
             nav2.cancel_follow()

@@ -55,16 +55,17 @@ def main():
         assert reset_cfg["primary_language"] == "en"
         assert reset_cfg["dashscope_api_key"] == "dummy-ds-key"
 
-    # Verify nav2_tour_params.yaml loads cleanly (including 5s pedestrian hold & continuous '请让一下' prompt)
+    # Verify nav2_tour_params.yaml loads cleanly (stop-only 10s pedestrian wait, no active bypass, continuous '请让一下')
     nav_cfg = t800_vel_adapter.load_nav2_tour_config(root / "config" / "nav2_tour_params.yaml")
     assert nav_cfg["speech"]["voice"] == "Ethan"
     assert nav_cfg["speech"]["blocked_prompt"] == "请让一下" and nav_cfg["speech"]["blocked_prompt_en"] == "请让一下"
     assert nav_cfg["speech"]["blocked_prompt_cooldown_sec"] <= 2.0
     assert nav_cfg["adapter"]["max_cmd_x"] >= nav_cfg["adapter"]["min_cmd_x"]
     assert nav_cfg["avoidance"]["enabled"] is True
-    assert nav_cfg["avoidance"]["bypass_after_sec"] == 5.0
+    assert nav_cfg["avoidance"]["bypass_enabled"] is False
+    assert nav_cfg["avoidance"]["max_wait_sec"] == 10.0
 
-    # Verify PedestrianAvoidanceState two-stage stability & 5s minimum stop wait
+    # Verify PedestrianAvoidanceState: stop-only hold up to 10s, zero active bypass/pivot, clean resume on clear
     av = t800_vel_adapter.PedestrianAvoidanceState(nav_cfg["avoidance"])
     # 1. Transient 2-frame lidar noise must NOT pause walking
     assert av.update(1.00, True)["paused"] is False
@@ -74,29 +75,21 @@ def main():
     assert av.update(2.00, True)["paused"] is False
     assert av.update(2.08, True)["paused"] is False
     st = av.update(2.16, True)
-    assert st["paused"] is True and st["trigger_bypass"] is False
+    assert st["paused"] is True and st["trigger_bypass"] is False and st["wait_timed_out"] is False
     assert av.filter_velocity((0.60, 0.0, 0.25), 2.16) == t800_vel_adapter.ZERO
-    # 3. Still blocked at 4.0s (< 5.0s): must keep holding in place without triggering bypass
-    st_hold = av.update(6.16, True)
-    assert st_hold["paused"] is True and st_hold["trigger_bypass"] is False
-    # 4. Persistent block >= 5.0s triggers bypass; rejected attempt paces retry without arming pivot window
-    st_bp = av.update(7.25, True)
-    assert st_bp["paused"] is True and st_bp["trigger_bypass"] is True
-    av.note_bypass_attempt(7.25)
-    assert av.update(7.40, True)["trigger_bypass"] is False
-    assert av.filter_velocity((0.55, 0.10, -0.45), 7.40) == t800_vel_adapter.ZERO
-    av.activate_bypass(7.25)
-    assert av.update(7.40, True)["trigger_bypass"] is False  # respects bypass_retry_sec
-    assert av.filter_velocity((0.55, 0.10, -0.45), 7.40) == (0.0, 0.0, -0.45)
-    # 5. Corridor clears for 4 frames -> resumes normal velocity, then clears ghost costmap after bypass window
-    for t in (8.00, 8.08, 8.16):
+    # 3. Still blocked at 9.5s (< 10.0s): keeps holding ZERO, never triggers bypass, not timed out yet
+    st_hold = av.update(11.66, True)
+    assert st_hold["paused"] is True and st_hold["trigger_bypass"] is False and st_hold["wait_timed_out"] is False and st_hold["mark_obstacles"] is False
+    assert av.filter_velocity((0.55, 0.10, -0.45), 11.66) == t800_vel_adapter.ZERO
+    # 4. Blocked >= 10.0s: emits wait_timed_out=True and STILL never triggers bypass
+    st_to = av.update(12.25, True)
+    assert st_to["paused"] is True and st_to["trigger_bypass"] is False and st_to["wait_timed_out"] is True
+    # 5. Corridor clears for 4 frames -> resumes normal velocity cleanly
+    for t in (13.00, 13.08, 13.16):
         assert av.update(t, False)["paused"] is True
-    st_clr = av.update(8.24, False)
-    assert st_clr["paused"] is False
-    assert av.filter_velocity((0.55, 0.0, 0.10), 8.24) == (0.55, 0.0, 0.10)
-    st_post = av.update(18.0, False)
-    assert st_post["clear_costmap_after_bypass"] is True
-    assert av.update(18.1, False)["clear_costmap_after_bypass"] is False
+    st_clr = av.update(13.24, False)
+    assert st_clr["paused"] is False and st_clr["wait_timed_out"] is False
+    assert av.filter_velocity((0.55, 0.0, 0.10), 13.24) == (0.55, 0.0, 0.10)
 
     # Verify tight-turn velocity adapter & detour wall clearance guard
     assert nav_cfg["global_costmap"]["robot_radius"] >= 0.55

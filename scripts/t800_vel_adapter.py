@@ -42,7 +42,7 @@ DEFAULT_CONFIG = {
         'cost_scaling_dist': 0.55,
         'cost_scaling_gain': 0.75,
         'max_allowed_time_to_collision_up_to_carrot': 0.65,
-        'movement_time_allowance': 10.0,
+        'movement_time_allowance': 15.0,
     },
     'adapter': {
         'coast_lead': 0.65,
@@ -62,6 +62,9 @@ DEFAULT_CONFIG = {
     },
     'avoidance': {
         'enabled': True,
+        'bypass_enabled': False,
+        'stop_on_timeout': True,
+        'max_wait_sec': 10.0,
         'front_min_m': 0.45,
         'front_max_m': 1.35,
         'lateral_half_width_m': 0.42,
@@ -70,7 +73,7 @@ DEFAULT_CONFIG = {
         'min_points': 45,
         'trigger_frames': 3,
         'clear_frames': 4,
-        'bypass_after_sec': 5.0,
+        'bypass_after_sec': 10.0,
         'bypass_retry_sec': 4.0,
         'bypass_window_sec': 10.0,
         'bypass_mark_lat_m': 0.62,
@@ -79,7 +82,7 @@ DEFAULT_CONFIG = {
         'wall_guard_max_m': 0.72,
         'wall_guard_lat_m': 0.36,
         'wall_guard_min_points': 25,
-        'allow_pivot_when_blocked': True,
+        'allow_pivot_when_blocked': False,
     },
     'speech': {
         'voice': 'Ethan',
@@ -343,6 +346,9 @@ class PedestrianAvoidanceState:
         if isinstance(cfg, dict):
             c.update({k: v for k, v in cfg.items() if v is not None})
         self.enabled = bool(c['enabled'])
+        self.bypass_enabled = bool(c.get('bypass_enabled', False))
+        self.stop_on_timeout = bool(c.get('stop_on_timeout', True))
+        self.max_wait_sec = max(1.0, float(c.get('max_wait_sec', c.get('bypass_after_sec', 10.0))))
         self.trigger_frames = max(1, int(c['trigger_frames']))
         self.clear_frames = max(1, int(c['clear_frames']))
         self.bypass_after_sec = max(0.5, float(c['bypass_after_sec']))
@@ -376,6 +382,7 @@ class PedestrianAvoidanceState:
                 'paused': False,
                 'blocked_since': None,
                 'trigger_bypass': False,
+                'wait_timed_out': False,
                 'mark_obstacles': False,
                 'clear_costmap_after_bypass': False,
             }
@@ -395,12 +402,16 @@ class PedestrianAvoidanceState:
                 self.blocked_since = None
 
         trigger_bypass = False
+        wait_timed_out = False
         if self.paused and self.blocked_since is not None:
             blocked_dur = now - self.blocked_since
-            if blocked_dur >= self.bypass_after_sec and (now - self.last_bypass_attempt_at) >= self.bypass_retry_sec:
-                trigger_bypass = True
+            if self.bypass_enabled:
+                if blocked_dur >= self.bypass_after_sec and (now - self.last_bypass_attempt_at) >= self.bypass_retry_sec:
+                    trigger_bypass = True
+            elif self.stop_on_timeout and blocked_dur >= self.max_wait_sec:
+                wait_timed_out = True
 
-        mark_obstacles = now < self.bypass_active_until
+        mark_obstacles = self.bypass_enabled and now < self.bypass_active_until
         clear_after = False
         if self._need_post_bypass_clear and not self.paused and not mark_obstacles:
             self._need_post_bypass_clear = False
@@ -410,6 +421,7 @@ class PedestrianAvoidanceState:
             'paused': self.paused,
             'blocked_since': self.blocked_since,
             'trigger_bypass': trigger_bypass,
+            'wait_timed_out': wait_timed_out,
             'mark_obstacles': mark_obstacles,
             'clear_costmap_after_bypass': clear_after,
         }

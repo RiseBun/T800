@@ -31,7 +31,7 @@ controller:
   cost_scaling_dist: 0.55
   cost_scaling_gain: 0.75
   max_allowed_time_to_collision_up_to_carrot: 0.65
-  movement_time_allowance: 10.0
+  movement_time_allowance: 15.0
 
 adapter:
   coast_lead: 0.65
@@ -51,6 +51,9 @@ adapter:
 
 avoidance:
   enabled: true
+  bypass_enabled: false
+  stop_on_timeout: true
+  max_wait_sec: 10.0
   front_min_m: 0.45
   front_max_m: 1.35
   lateral_half_width_m: 0.42
@@ -59,7 +62,7 @@ avoidance:
   min_points: 45
   trigger_frames: 3
   clear_frames: 4
-  bypass_after_sec: 5.0
+  bypass_after_sec: 10.0
   bypass_retry_sec: 4.0
   bypass_window_sec: 10.0
   bypass_mark_lat_m: 0.62
@@ -68,7 +71,7 @@ avoidance:
   wall_guard_max_m: 0.72
   wall_guard_lat_m: 0.36
   wall_guard_min_points: 25
-  allow_pivot_when_blocked: true
+  allow_pivot_when_blocked: false
 
 speech:
   voice: Ethan
