@@ -29,6 +29,7 @@ def main():
                 "robot_name": "小科",
                 "wake_words": "小科\n你好小科",
                 "voice_provider": "minimax",
+                "primary_language": "zh",
                 "minimax_api_key": "dummy-test-key",
                 "minimax_llm_model": "MiniMax-M2.7-highspeed",
                 "minimax_tts_model": "speech-2.8-turbo",
@@ -39,15 +40,25 @@ def main():
         assert saved["robot_name"] == "小科"
         assert saved["wake_words"] == ["小科", "你好小科"]
         assert saved["voice_provider"] == "minimax"
+        assert saved["primary_language"] == "zh"
         assert saved["minimax_api_host"] == "https://api.minimaxi.com"
         assert saved["zenative_enabled"] is False
         reloaded = voice_config.load_voice_config(cfg_path)
         assert reloaded["voice_provider"] == "minimax"
+        assert reloaded["primary_language"] == "zh"
         assert reloaded["wake_words"] == ["小科", "你好小科"]
         assert reloaded["zenative_enabled"] is False
         env = voice_config.voice_process_env(reloaded, base_env={}, config_path=cfg_path)
         assert env["T800_VOICE_PROVIDER"] == "minimax"
+        assert env["T800_PRIMARY_LANGUAGE"] == "zh"
         assert env["MINIMAX_API_KEY"] == "dummy-test-key"
+        zh_prompt = t800_voice.build_instructions(enable_zenative=False, enable_web_search=True, primary_language="zh")
+        en_prompt = t800_voice.build_instructions(enable_zenative=False, enable_web_search=True, primary_language="en")
+        assert "中文普通话" in zh_prompt and "Always speak English only" not in zh_prompt
+        assert "Always speak English only" not in t800_voice._strip_legacy_english_only_prefix(
+            voice_config.DEFAULT_SYSTEM_PROMPT_BASIC
+        )
+        assert "Always speak English only" in en_prompt
         reset_cfg = voice_config.reset_voice_config(cfg_path, keep_secrets=True)
         assert reset_cfg["voice_provider"] == "dashscope"
         assert reset_cfg["minimax_api_key"] == "dummy-test-key"

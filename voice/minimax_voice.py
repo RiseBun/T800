@@ -654,6 +654,7 @@ def _probe_minimax_startup(voice_cfg: dict) -> None:
     mm_host = str(voice_cfg.get("minimax_api_host") or DEFAULT_MINIMAX_HOST).strip()
     mm_llm = str(voice_cfg.get("minimax_llm_model") or DEFAULT_MINIMAX_LLM_MODEL).strip()
     mm_tts = str(voice_cfg.get("minimax_tts_model") or DEFAULT_MINIMAX_TTS_MODEL).strip()
+    mm_lang = str(voice_cfg.get("primary_language") or os.environ.get("T800_PRIMARY_LANGUAGE") or "en").strip().lower()
     mm_key = str(voice_cfg.get("minimax_api_key") or os.environ.get("MINIMAX_API_KEY") or "").strip()
     if not mm_key:
         raise RuntimeError("未配置 MiniMax API Key（请在控制台设置 MINIMAX_API_KEY）。")
@@ -665,7 +666,7 @@ def _probe_minimax_startup(voice_cfg: dict) -> None:
     sock.close()
     print(f"[CLOUD] connected in {time.monotonic() - t0:.3f}s", flush=True)
     print(
-        f"[SPEECH_BACKEND] minimax_stream llm={mm_llm} tts={mm_tts} vad_silence_ms={os.environ.get('T800_VAD_SILENCE_MS', '750')}",
+        f"[SPEECH_BACKEND] minimax_stream llm={mm_llm} tts={mm_tts} lang={mm_lang} vad_silence_ms={os.environ.get('T800_VAD_SILENCE_MS', '750')}",
         flush=True,
     )
 

@@ -3,6 +3,7 @@
   "wake_words": ["小科"],
   "wake_keywords_pinyin": "x iǎo k ē @小科",
   "voice_provider": "dashscope",
+  "primary_language": "en",
   "dashscope_api_key": "",
   "dashscope_ws_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
   "dashscope_model": "qwen3.5-omni-plus-realtime",

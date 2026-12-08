@@ -300,6 +300,10 @@ function syncVoiceConfigForm(cfg){
  $('vcVoiceProvider').value=cfg.voice_provider==='minimax'?'minimax':'dashscope';
  $('providerDashscope').classList.toggle('selected',cfg.voice_provider!=='minimax');
  $('providerMinimax').classList.toggle('selected',cfg.voice_provider==='minimax');
+ const pLang=cfg.primary_language==='zh'?'zh':'en';
+ $('vcPrimaryLanguage').value=pLang;
+ $('langZh').classList.toggle('selected',pLang==='zh');
+ $('langEn').classList.toggle('selected',pLang!=='zh');
  $('vcRobotName').value=cfg.robot_name||'';
  $('vcWakeWords').value=Array.isArray(cfg.wake_words)?cfg.wake_words.join('\n'):(cfg.wake_words||'');
  $('vcWakePinyin').value=cfg.wake_keywords_pinyin||'';
@@ -335,6 +339,7 @@ function syncVoiceConfigForm(cfg){
 function collectVoiceConfigPayload(){
  return {
   voice_provider:$('vcVoiceProvider').value,
+  primary_language:$('vcPrimaryLanguage').value,
   robot_name:$('vcRobotName').value.trim(),
   wake_words:$('vcWakeWords').value,
   wake_keywords_pinyin:$('vcWakePinyin').value,
@@ -504,8 +509,9 @@ function renderVoiceHealth(vm){
  badge.className='drawer-badge'+(badgeCls?' '+badgeCls:'');
 
  const backendLabel=vm.backend==='minimax_stream'?'MiniMax 流式语音':vm.backend==='unified_streaming_tts'?'百炼 Unified TTS':'百炼 Direct Omni';
+ const langLabel=vm.primary_language==='zh'?'中文':'English';
  const rnLabel=vm.rnnoise_active===true?' · RNNoise 降噪':vm.rnnoise_active===false?' · 基础降噪':'';
- $('vmProfileLine').textContent=`${backendLabel} · VAD ${vm.vad_silence_ms||750}ms · ${vm.knowledge_route||'百炼联网'}${rnLabel}`;
+ $('vmProfileLine').textContent=`${backendLabel} · ${langLabel} · VAD ${vm.vad_silence_ms||750}ms · ${vm.knowledge_route||'百炼联网'}${rnLabel}`;
 
  const fa=$('vmFirstAudio');
  if(vm.last_first_audio_sec!=null){
@@ -682,6 +688,16 @@ for(const btn of [$('providerDashscope'),$('providerMinimax')]){
   $('providerDashscope').classList.toggle('selected',prov!=='minimax');
   $('providerMinimax').classList.toggle('selected',prov==='minimax');
   send('voice/config/save',{voice_provider:prov,auto_restart:true});
+ });
+}
+for(const btn of [$('langZh'),$('langEn')]){
+ btn.addEventListener('click',()=>{
+  const lang=btn.dataset.primaryLang==='zh'?'zh':'en';
+  if($('vcPrimaryLanguage').value===lang)return;
+  $('vcPrimaryLanguage').value=lang;
+  $('langZh').classList.toggle('selected',lang==='zh');
+  $('langEn').classList.toggle('selected',lang!=='zh');
+  send('voice/config/save',{primary_language:lang,auto_restart:true});
  });
 }
 $('quickZenativeEnabled').addEventListener('change',event=>{

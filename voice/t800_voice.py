@@ -229,6 +229,9 @@ ECHO_TAIL_SECONDS = 0.30
 INTERRUPT_PROMPT = "你好"
 MIN_AUDIO_BYTES = INPUT_RATE * 2 // 5
 ROBOT_NAME = "小科"
+PRIMARY_LANGUAGE = (os.environ.get("T800_PRIMARY_LANGUAGE") or "en").strip().lower()
+if PRIMARY_LANGUAGE not in ("zh", "en"):
+    PRIMARY_LANGUAGE = "en"
 WAKE_KEYWORDS = ("小科",)
 WAKE_PROMPT = "或".join(f"「{word}」" for word in WAKE_KEYWORDS)
 ZENATIVE_TOOL_NAME = "ask_syensqo_advisor"
@@ -351,10 +354,10 @@ def is_wake_match(result):
 
 def apply_runtime_config(config_path=None):
     """从控制台配置文件加载唤醒词、API 与全部语音对话提示词。"""
-    global ROBOT_NAME, WAKE_KEYWORDS, WAKE_PROMPT, VOICE_NAME, DASHSCOPE_WS_URL
+    global ROBOT_NAME, PRIMARY_LANGUAGE, WAKE_KEYWORDS, WAKE_PROMPT, VOICE_NAME, DASHSCOPE_WS_URL
     global INTERRUPT_PROMPT, ZENATIVE_TOOL_NAME, ZENATIVE_FALLBACK_OUTPUT
     global SYSTEM_PROMPT_ZENATIVE, SYSTEM_PROMPT_BASIC, ZENATIVE_TOOLS
-    global _ACTIVE_VOICE_CONFIG, _ACTIVE_CONFIG_PATH
+    global _ACTIVE_VOICE_CONFIG, _ACTIVE_CONFIG_PATH, _HELLO_AUDIO_CACHE
 
     vc = _import_voice_config()
     cfg_path = Path(config_path) if config_path else vc.default_config_path(WORKSPACE_ROOT)
@@ -363,6 +366,9 @@ def apply_runtime_config(config_path=None):
     _ACTIVE_CONFIG_PATH = cfg_path
 
     ROBOT_NAME = str(cfg.get("robot_name") or ROBOT_NAME).strip() or ROBOT_NAME
+    lang = str(cfg.get("primary_language") or PRIMARY_LANGUAGE).strip().lower()
+    PRIMARY_LANGUAGE = "zh" if lang == "zh" else "en"
+    _HELLO_AUDIO_CACHE = None
     wake_words = vc.parse_wake_words(cfg.get("wake_words"))
     WAKE_KEYWORDS = tuple(wake_words)
     WAKE_PROMPT = "或".join(f"「{word}」" for word in WAKE_KEYWORDS)
@@ -842,13 +848,23 @@ def unified_cached_path(text):
 
 _HELLO_AUDIO_CACHE = None
 WAKE_HELLO_WAV = TTS_CACHE_DIR / "wake_hello_xiaoke_english_ethan.wav"
+WAKE_HELLO_WAV_ZH = TTS_CACHE_DIR / "wake_hello_xiaoke_zh_ethan.wav"
 TURN_ACK_CACHE_DIR = TTS_CACHE_DIR
+
+
+def _hello_text(lang=None):
+    active_lang = (lang or PRIMARY_LANGUAGE or "en").strip().lower()
+    if active_lang == "zh":
+        return f"你好，我是{ROBOT_NAME}，请问有什么可以帮您？"
+    return f"Hello, I'm {ROBOT_NAME}. How can I help you?"
 
 
 def _get_hello_audio():
     global _HELLO_AUDIO_CACHE
     if _HELLO_AUDIO_CACHE is None:
-        hello_path = unified_cached_path("Hello, I'm 小科. How can I help you?") or WAKE_HELLO_WAV
+        text = _hello_text(PRIMARY_LANGUAGE)
+        default_wav = WAKE_HELLO_WAV_ZH if PRIMARY_LANGUAGE == "zh" else WAKE_HELLO_WAV
+        hello_path = unified_cached_path(text) or default_wav
         if hello_path.is_file() and hello_path.stat().st_size > 1000:
             with wave.open(str(hello_path), "rb") as audio_file:
                 # 已经由 tour_guide_gestures 统一做过 Ethan 男声 + 响度增强
@@ -857,6 +873,9 @@ def _get_hello_audio():
                     audio_file.readframes(audio_file.getnframes()),
                     False,
                 )
+        elif PRIMARY_LANGUAGE == "zh":
+            # 中文欢迎语尚未缓存时，使用内置零延迟「你好」PCM
+            _HELLO_AUDIO_CACHE = (INPUT_RATE, zlib.decompress(base64.b64decode(HELLO_PCM)), True)
         else:
             print("小科英文欢迎语缓存尚未就绪，跳过旧名字欢迎语。", flush=True)
             return OUTPUT_RATE, b"", False
@@ -880,13 +899,19 @@ def say_hello(sink, watcher=None):
 
 
 REPEAT_REQUEST_WAV = TTS_CACHE_DIR / "repeat_request_english_ethan.wav"
+REPEAT_REQUEST_WAV_ZH = TTS_CACHE_DIR / "repeat_request_zh_ethan.wav"
 
 
 def say_repeat_request(sink):
     """Local cached audio; failure recovery never asks the cloud to answer old input."""
-    print("恢复提示：Could you please repeat that?", flush=True)
+    is_zh = PRIMARY_LANGUAGE == "zh"
+    text = "抱歉，刚才没听清，能请您再说一次吗？" if is_zh else "Could you please repeat that?"
+    fallback_wav = REPEAT_REQUEST_WAV_ZH if is_zh else REPEAT_REQUEST_WAV
+    print(f"恢复提示：{text}", flush=True)
     try:
-        repeat_path = unified_cached_path("Could you please repeat that?") or REPEAT_REQUEST_WAV
+        repeat_path = unified_cached_path(text) or fallback_wav
+        if not repeat_path.is_file() and is_zh:
+            return
         with wave.open(str(repeat_path), "rb") as audio_file:
             rate = audio_file.getframerate()
             pcm = audio_file.readframes(audio_file.getnframes())
@@ -934,29 +959,8 @@ LANG_DISPLAY_NAMES = {
 
 
 def detect_utterance_lang(text):
-    """根据用户提问文本检测语种，用于在查询垫话与工具结果播报时保持同语种。"""
-    return "en"  # Spoken replies and fallback prompts always use English.
-    s = str(text or "").strip()
-    if not s:
-        return "zh"
-    if re.search(r"[\u3040-\u30ff]", s):
-        return "ja"
-    if re.search(r"[\uac00-\ud7af]", s):
-        return "ko"
-    if re.search(r"[\u0e00-\u0e7f]", s):
-        return "th"
-    if re.search(r"[\u4e00-\u9fff]", s):
-        return "zh"
-    lower = s.lower()
-    if re.search(r"\b(bonjour|merci|français|société|présenter|comment|quoi|pourquoi)\b", lower) or re.search(r"[àâçéèêëîïôùûüœ]", lower):
-        return "fr"
-    if re.search(r"\b(hallo|danke|deutsch|bitte|können|über|unternehmen)\b", lower) or re.search(r"[äöüß]", lower):
-        return "de"
-    if re.search(r"\b(hola|gracias|español|empresa|puedes|cómo|qué)\b", lower) or re.search(r"[ñáíóú¿¡]", lower):
-        return "es"
-    if re.search(r"[a-zA-Z]", s):
-        return "en"
-    return "zh"
+    """根据控制台主语言设置返回回答语种（中文 zh / 英文 en）。"""
+    return "zh" if PRIMARY_LANGUAGE == "zh" else "en"
 
 
 def _read_turn_ack_pcm(path):
@@ -969,26 +973,35 @@ def _read_turn_ack_pcm(path):
     return b""
 
 
-TURN_PROMPT_VARIANTS = {
-    "received": ("Got it.", "Understood.", "I hear you.", "Thanks for asking."),
-    "waiting": ("Let me see.", "Let me think.", "One moment, please.", "I'm working on that."),
+TURN_PROMPT_VARIANTS_BY_LANG = {
+    "en": {
+        "received": ("Got it.", "Understood.", "I hear you.", "Thanks for asking."),
+        "waiting": ("Let me see.", "Let me think.", "One moment, please.", "I'm working on that."),
+    },
+    "zh": {
+        "received": ("好的。", "明白了。", "收到。", "您请稍等。"),
+        "waiting": ("我想一下。", "我查一下。", "请稍等一下。", "马上为您解答。"),
+    },
 }
-_PROMPT_CYCLE_POS = {key: 0 for key in TURN_PROMPT_VARIANTS}
+TURN_PROMPT_VARIANTS = TURN_PROMPT_VARIANTS_BY_LANG["en"]
+_PROMPT_CYCLE_POS = {"received": 0, "waiting": 0}
 _PROMPT_CYCLE_LOCK = Lock()
 
 
-def prompt_cache_path(group, index):
-    return TURN_ACK_CACHE_DIR / f"turn_{group}_{index}_en_{VOICE_NAME}.wav"
+def prompt_cache_path(group, index, lang=None):
+    active_lang = "zh" if (lang or PRIMARY_LANGUAGE) == "zh" else "en"
+    return TURN_ACK_CACHE_DIR / f"turn_{group}_{index}_{active_lang}_{VOICE_NAME}.wav"
 
 
 def next_turn_prompt(group):
-    """Round robin over cached English phrases, independently for the two stages."""
-    phrases = TURN_PROMPT_VARIANTS[group]
+    """Round robin over cached phrases for the active primary language."""
+    active_lang = "zh" if PRIMARY_LANGUAGE == "zh" else "en"
+    phrases = TURN_PROMPT_VARIANTS_BY_LANG[active_lang][group]
     with _PROMPT_CYCLE_LOCK:
         start = _PROMPT_CYCLE_POS[group]
         for offset in range(len(phrases)):
             index = (start + offset) % len(phrases)
-            path = unified_cached_path(phrases[index]) or prompt_cache_path(group, index)
+            path = unified_cached_path(phrases[index]) or prompt_cache_path(group, index, active_lang)
             pcm = _read_turn_ack_pcm(path)
             if pcm:
                 _PROMPT_CYCLE_POS[group] = (index + 1) % len(phrases)
@@ -1001,30 +1014,34 @@ def get_turn_ack_audio(lang):
 
 
 def prepare_xiaoke_greeting():
-    """Prepare the new name once in the background; never use a stale-name greeting."""
-    if WAKE_HELLO_WAV.is_file():
+    """Prepare the active-language greeting once in the background; never use a stale-name greeting."""
+    target_wav = WAKE_HELLO_WAV_ZH if PRIMARY_LANGUAGE == "zh" else WAKE_HELLO_WAV
+    if target_wav.is_file():
         return
     try:
         import shutil
         _ensure_scripts_on_path()
         from tour_guide_gestures import VoiceSpeaker
-        path = VoiceSpeaker(voice=VOICE_NAME, enabled=True).prepare("Hello, I'm 小科. How can I help you?")
+        path = VoiceSpeaker(voice=VOICE_NAME, enabled=True).prepare(_hello_text(PRIMARY_LANGUAGE))
         if path:
-            temp = WAKE_HELLO_WAV.with_suffix(".tmp")
+            temp = target_wav.with_suffix(".tmp")
             shutil.copy2(path, temp)
-            temp.replace(WAKE_HELLO_WAV)
+            temp.replace(target_wav)
     except (OSError, RuntimeError) as error:
         print(f"小科欢迎语准备失败：{type(error).__name__}", flush=True)
 
 
 def prepare_turn_ack_audio(api_key):
-    """在后台生成缺失的固定确认语。"""
+    """在后台生成缺失的固定确认语（跟随主语言 zh/en）。"""
+    active_lang = "zh" if PRIMARY_LANGUAGE == "zh" else "en"
+    lang_variants = TURN_PROMPT_VARIANTS_BY_LANG[active_lang]
+    repeat_text = "抱歉，刚才没听清，能请您再说一次吗？" if active_lang == "zh" else "Could you please repeat that?"
     policy = unified_speech_policy()
     if policy is not None:
         from unified_speech import synthesize_cached
         cfg = _ACTIVE_VOICE_CONFIG or {}
-        texts = [phrase for phrases in TURN_PROMPT_VARIANTS.values() for phrase in phrases]
-        texts += ["Hello, I'm 小科. How can I help you?", "Could you please repeat that?"]
+        texts = [phrase for phrases in lang_variants.values() for phrase in phrases]
+        texts += [_hello_text(active_lang), repeat_text]
         for text in texts:
             try:
                 synthesize_cached(text, api_key, cfg.get("dashscope_ws_url") or DASHSCOPE_WS_URL, policy)
@@ -1038,10 +1055,10 @@ def prepare_turn_ack_audio(api_key):
     cfg = _ACTIVE_VOICE_CONFIG or {}
     tts_url = cfg.get("dashscope_tts_url") or vc.DEFAULT_DASHSCOPE_TTS_URL
     tts_model = cfg.get("dashscope_tts_model") or vc.DEFAULT_DASHSCOPE_TTS_MODEL
-    variants = [(group, index, phrase) for group, phrases in TURN_PROMPT_VARIANTS.items()
+    variants = [(group, index, phrase) for group, phrases in lang_variants.items()
                 for index, phrase in enumerate(phrases)]
     for group, index, phrase in variants:
-        wav_path = prompt_cache_path(group, index)
+        wav_path = prompt_cache_path(group, index, active_lang)
         if _read_turn_ack_pcm(wav_path):
             continue
         try:
@@ -1354,10 +1371,29 @@ def cancel_response(socket):
         socket.settimeout(RECV_POLL)
 
 
-def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
-    wait_for(socket, "session.created")
-    input_format = {"type": "pcm", "sample_rate": INPUT_RATE}
-    output = {"format": {"type": "pcm", "sample_rate": OUTPUT_RATE}}
+def _strip_legacy_english_only_prefix(prompt_text: str) -> str:
+    """When primary language is switched to Chinese, strip legacy hardcoded English-only prefixes."""
+    s = str(prompt_text or "")
+    s = re.sub(
+        r"HIGHEST PRIORITY:\s*Always speak English only\.[^\n]*?(?:Latin letters\.\s*)?",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"All other words remain English\.?",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    )
+    return s.strip()
+
+
+def build_instructions(*, enable_zenative=False, enable_web_search=False, primary_language=None):
+    """Build full system instructions shared by DashScope Realtime and MiniMax backends."""
+    lang = (primary_language or PRIMARY_LANGUAGE or "en").strip().lower()
+    is_zh = (lang == "zh")
+
     if enable_zenative:
         instructions = SYSTEM_PROMPT_ZENATIVE
     else:
@@ -1367,32 +1403,56 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
                 f"{instructions}\n"
                 f"ONLINE SEARCH RULE: For any factual, up-to-date, or professional question—including anything about "
                 f"Syensqo (世索科), its company, materials, products, technology, or news—call the {WEB_SEARCH_TOOL_NAME} tool "
-                f"to search the live internet, and summarize the result concisely in 2 to 4 spoken sentences in the user's exact language."
+                f"to search the live internet, and summarize the result concisely in 2 to 4 spoken sentences."
             )
-    instructions = (
-        f"{instructions}\n"
-        "PRONUNCIATION & VOICE CONSISTENCY RULE: Whenever saying the brand name 'Syensqo' in English, ALWAYS pronounce it as "
-        "the two standard English words 'Science Co' (/ˈsaɪ.əns koʊ/, starting clearly with 'sai' like 'Science'), and 'Scien' as 'Scion' (/ˈsaɪ.ən/). "
-        "In each spoken reply, say the company name at most once as Science Co. Skip the original spelling and any pronunciation in parentheses. Use a pronoun or omit later mentions. "
-        "Always maintain one fixed, steady, natural male tour-guide voice timbre across every turn and across language switches; "
-        "Keep the same English accent and pronunciation as your opening greeting for the entire conversation, including tool summaries and fallback replies. Never imitate a visitor accent or switch accents based on a name, topic, or language. Keep the same vocal persona and pitch style."
-    )
+
+    if is_zh:
+        instructions = _strip_legacy_english_only_prefix(instructions)
+        instructions = (
+            f"{instructions}\n"
+            "语音播报一致性规则：始终保持自然、沉稳、亲切的男声导览口吻，语速适中，不要念出 Markdown 符号、星号或网址。"
+        )
+    else:
+        instructions = (
+            f"{instructions}\n"
+            "PRONUNCIATION & VOICE CONSISTENCY RULE: Whenever saying the brand name 'Syensqo' in English, ALWAYS pronounce it as "
+            "the two standard English words 'Science Co' (/ˈsaɪ.əns koʊ/, starting clearly with 'sai' like 'Science'), and 'Scien' as 'Scion' (/ˈsaɪ.ən/). "
+            "In each spoken reply, say the company name at most once as Science Co. Skip the original spelling and any pronunciation in parentheses. Use a pronoun or omit later mentions. "
+            "Always maintain one fixed, steady, natural male tour-guide voice timbre across every turn and across language switches; "
+            "Keep the same English accent and pronunciation as your opening greeting for the entire conversation, including tool summaries and fallback replies. Never imitate a visitor accent or switch accents based on a name, topic, or language. Keep the same vocal persona and pitch style."
+        )
+
     if enable_zenative or enable_web_search:
         lookup_tool = ZENATIVE_TOOL_NAME if enable_zenative else WEB_SEARCH_TOOL_NAME
         instructions += (
             f"\nSYENSQO LOOKUP RULE: Before answering every question about Syensqo (世索科), including its people, "
             f"business, products, and follow-ups about them, call {lookup_tool} to check the on-device corpus first. "
-            "Send a self-contained question in the visitor's language and resolve pronouns from context. "
+            "Send a self-contained question and resolve pronouns from context. "
             "Give relevant local excerpts precedence. For details missing from the local excerpts, call the same tool "
             "with cloud_fallback set to true once; preserve the established local facts. "
         )
     leadership_prompt = exhibition_leadership_prompt()
     if leadership_prompt:
         instructions = f"{instructions}\n\n{leadership_prompt}"
-    instructions += '\nROBOT IDENTITY: Your name is 小科. When the visitor explicitly asks your name, write it using exactly these two Chinese characters, including in English replies. Speak the proper name 小科 in Mandarin, xiǎo kē. All other words in your replies must be English. Do not transliterate your name into Latin letters. '
-    instructions += "\nHIGHEST PRIORITY: Always speak English only, including greetings, waiting prompts, tool summaries, errors and replies to non-English questions. Override any earlier instruction to match the user language."
-    instructions += '\nNAME EXCEPTION (HIGHEST PRIORITY): The robot name must always be written and pronounced as 小科 in Mandarin. Keep every other word of the response in English. Never render the robot name in Latin letters.'
-    instructions += '\nCONVERSATION FLOW (HIGHEST PRIORITY): A local welcome has already greeted the visitor. For every ordinary question, answer it immediately without a greeting or self-introduction. Do not prepend Hi, Hello, I am 小科, I am your tour guide, or a description of your job. Do not repeat your name unless the visitor explicitly asks who you are, asks your name, or asks for a self-introduction. This remains true after reconnecting and when summarizing tool results. When explicitly asked your identity, answer briefly using the name 小科. All other words remain English.'
+
+    if is_zh:
+        instructions += (
+            f"\nROBOT IDENTITY: 你叫{ROBOT_NAME}，是一台众擎 T800 导览机器人。普通问答请直接作答，不要每次重复打招呼或自我介绍，除非访客明确问你是谁或你叫什么。"
+            "\nHIGHEST PRIORITY LANGUAGE RULE: 无论访客用中文还是英文提问，默认一律使用自然、简洁的中文普通话口语回答（1 到 4 句短句），包括问候语、查询总结与兜底提示。覆盖上文中任何仅限英文的要求。专业英文专有名词可保留并自然用中文解释。"
+        )
+    else:
+        instructions += f'\nROBOT IDENTITY: Your name is {ROBOT_NAME}. When the visitor explicitly asks your name, write it using exactly these characters, including in English replies. Speak the proper name {ROBOT_NAME} in Mandarin, xiǎo kē. All other words in your replies must be English. Do not transliterate your name into Latin letters. '
+        instructions += "\nHIGHEST PRIORITY: Always speak English only, including greetings, waiting prompts, tool summaries, errors and replies to non-English questions. Override any earlier instruction to match the user language."
+        instructions += f'\nNAME EXCEPTION (HIGHEST PRIORITY): The robot name must always be written and pronounced as {ROBOT_NAME} in Mandarin. Keep every other word of the response in English. Never render the robot name in Latin letters.'
+        instructions += f'\nCONVERSATION FLOW (HIGHEST PRIORITY): A local welcome has already greeted the visitor. For every ordinary question, answer it immediately without a greeting or self-introduction. Do not prepend Hi, Hello, I am {ROBOT_NAME}, I am your tour guide, or a description of your job. Do not repeat your name unless the visitor explicitly asks who you are, asks your name, or asks for a self-introduction. This remains true after reconnecting and when summarizing tool results. When explicitly asked your identity, answer briefly using the name {ROBOT_NAME}. All other words remain English.'
+    return instructions
+
+
+def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
+    wait_for(socket, "session.created")
+    input_format = {"type": "pcm", "sample_rate": INPUT_RATE}
+    output = {"format": {"type": "pcm", "sample_rate": OUTPUT_RATE}}
+    instructions = build_instructions(enable_zenative=enable_zenative, enable_web_search=enable_web_search)
     session = {
         "modalities": ["text"] if unified_speech_policy() else ["text", "audio"],
         "turn_detection": {"type": "server_vad", "threshold": VAD_THRESHOLD, "silence_duration_ms": VAD_SILENCE_MS},
@@ -1420,7 +1480,7 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
         output["voice"] = VOICE_NAME
     send(socket, "session.update", session=session)
     wait_for(socket, "session.updated")
-    print(f"[SPEECH_BACKEND] {'unified_streaming_tts' if unified_speech_policy() else 'direct_omni'} voice=Ethan vad_silence_ms={VAD_SILENCE_MS}", flush=True)
+    print(f"[SPEECH_BACKEND] {'unified_streaming_tts' if unified_speech_policy() else 'direct_omni'} voice=Ethan lang={PRIMARY_LANGUAGE} vad_silence_ms={VAD_SILENCE_MS}", flush=True)
 
 
 def amplified_samples(pcm, max_gain):

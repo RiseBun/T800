@@ -18,6 +18,8 @@ DEFAULT_WAKE_WORDS = ["小科"]
 
 DEFAULT_VOICE_PROVIDER = "dashscope"
 VALID_VOICE_PROVIDERS = ("dashscope", "minimax")
+DEFAULT_PRIMARY_LANGUAGE = "en"
+VALID_PRIMARY_LANGUAGES = ("zh", "en")
 
 DEFAULT_DASHSCOPE_WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
 DEFAULT_DASHSCOPE_MODEL = "qwen3.5-omni-plus-realtime"
@@ -100,6 +102,7 @@ DEFAULT_VOICE_CONFIG: Dict[str, object] = {
     "wake_words": list(DEFAULT_WAKE_WORDS),
     "wake_keywords_pinyin": DEFAULT_WAKE_KEYWORDS_PINYIN,
     "voice_provider": DEFAULT_VOICE_PROVIDER,
+    "primary_language": DEFAULT_PRIMARY_LANGUAGE,
     "dashscope_api_key": "",
     "dashscope_ws_url": DEFAULT_DASHSCOPE_WS_URL,
     "dashscope_model": DEFAULT_DASHSCOPE_MODEL,
@@ -531,6 +534,7 @@ def _normalize_config(raw: Dict[str, object]) -> Dict[str, object]:
 
     for str_key in (
         "voice_provider",
+        "primary_language",
         "dashscope_api_key",
         "dashscope_ws_url",
         "dashscope_model",
@@ -563,6 +567,11 @@ def _normalize_config(raw: Dict[str, object]) -> Dict[str, object]:
     if provider not in VALID_VOICE_PROVIDERS:
         provider = DEFAULT_VOICE_PROVIDER
     cfg["voice_provider"] = provider
+
+    primary_lang = str(cfg.get("primary_language") or DEFAULT_PRIMARY_LANGUAGE).strip().lower()
+    if primary_lang not in VALID_PRIMARY_LANGUAGES:
+        primary_lang = DEFAULT_PRIMARY_LANGUAGE
+    cfg["primary_language"] = primary_lang
 
     if not cfg["dashscope_ws_url"]:
         cfg["dashscope_ws_url"] = DEFAULT_DASHSCOPE_WS_URL
@@ -695,6 +704,7 @@ def voice_process_env(cfg: Dict[str, object], base_env: Optional[Dict[str, str]]
     if config_path is not None:
         env["T800_VOICE_CONFIG_PATH"] = str(config_path)
     env["T800_VOICE_PROVIDER"] = str(cfg.get("voice_provider") or DEFAULT_VOICE_PROVIDER)
+    env["T800_PRIMARY_LANGUAGE"] = str(cfg.get("primary_language") or DEFAULT_PRIMARY_LANGUAGE)
     if cfg.get("dashscope_api_key"):
         env["DASHSCOPE_API_KEY"] = str(cfg["dashscope_api_key"])
     if cfg.get("minimax_api_key"):

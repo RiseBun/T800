@@ -166,11 +166,16 @@ class InteractionManager:
                 self.start_voice(mode=prev_mode)
                 restarted=True
         prov_label='MiniMax' if cfg.get('voice_provider')=='minimax' else '阿里云百炼'
+        lang_label='中文' if cfg.get('primary_language')=='zh' else 'English'
         if restarted:
+            if isinstance(payload,dict) and 'primary_language' in payload and 'voice_provider' not in payload and 'zenative_enabled' not in payload:
+                return {'config':cfg,'message':f'已切换主语言为「{lang_label}」，语音对话已自动重启生效'}
             if isinstance(payload,dict) and 'voice_provider' in payload and 'zenative_enabled' not in payload:
                 return {'config':cfg,'message':f'已切换为「{prov_label}」，语音对话已自动重启生效'}
             mode='微信 Agent 知识库' if cfg.get('zenative_enabled') else (f'{prov_label}直接对话' if cfg.get('voice_provider')=='minimax' else '百炼直接联网查询')
             return {'config':cfg,'message':f'已切换为「{mode}」，语音对话已自动重启生效'}
+        if isinstance(payload,dict) and 'primary_language' in payload and len(payload)<=2:
+            return {'config':cfg,'message':f'已切换默认主语言为「{lang_label}」'}
         if isinstance(payload,dict) and 'voice_provider' in payload and len(payload)<=2:
             return {'config':cfg,'message':f'已切换默认语音引擎为「{prov_label}」'}
         suffix='（语音对话正在运行，请停止后重新开启使其生效）' if active else ''
@@ -506,6 +511,7 @@ class InteractionManager:
         else:
             health,health_label='healthy','运行正常'
 
+        primary_lang='zh' if str(cfg.get('primary_language') or 'en').strip().lower()=='zh' else 'en'
         return {
             'health':health,
             'health_label':health_label,
@@ -513,6 +519,8 @@ class InteractionManager:
             'mode':'qa' if (qa_flag or self.voice_mode=='qa') else ('wake' if v_active else 'idle'),
             'provider':provider,
             'provider_label':provider_label,
+            'primary_language':primary_lang,
+            'primary_language_label':'中文' if primary_lang=='zh' else 'English',
             'backend':backend,
             'vad_silence_ms':vad_silence_ms,
             'rnnoise_active':rnnoise_active,
@@ -1291,6 +1299,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,OSError,KeyError,TypeError) as error:self.respond(400,{'error':str(error)})
     def do_POST(self):
         if not self.valid_host() or self.headers.get('Origin')!='http://'+self.headers.get('Host','') or self.headers.get('X-CSRF-Token')!=self.app.token:
+            try:
+                drain=int(self.headers.get('Content-Length','0'))
+                if 0<drain<=65536:self.rfile.read(drain)
+            except (ValueError,OSError):pass
             return self.respond(403,{'error':'页面会话已失效，请刷新后重试'})
         try:
             path=urlsplit(self.path).path;length=int(self.headers.get('Content-Length','0'))

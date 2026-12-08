@@ -197,6 +197,7 @@ class T800VoiceNode(Node):
                 "pid": self._proc.pid if active and self._proc is not None else None,
                 "started_at": self._started_at,
                 "voice_provider": str(cfg.get("voice_provider") or "dashscope"),
+                "primary_language": str(cfg.get("primary_language") or "en"),
                 "zenative_enabled": bool(cfg.get("zenative_enabled", True)),
                 "voice": str(cfg.get("minimax_voice_id") if cfg.get("voice_provider") == "minimax" else (cfg.get("dashscope_voice") or "Ethan")),
                 "wake_words": cfg.get("wake_words") or [],

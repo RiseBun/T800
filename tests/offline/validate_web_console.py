@@ -69,6 +69,7 @@ def main():
             assert b'id="navigationController"' in page and b'value="nav2"' in page and b'value="goal_seeking"' in page
             assert b'id="voiceHealthCard"' in page
             assert b'id="providerDashscope"' in page and b'id="providerMinimax"' in page and b'id="vcMinimaxKey"' in page
+            assert b'id="langZh"' in page and b'id="langEn"' in page and b'id="vcPrimaryLanguage"' in page
             assert post('voice/thinking',{'turn_id':'t1','requested_at':time.time()})[0]==400
             app.interaction.voice_log.write_text(
                 "[SPEECH_BACKEND] direct_omni voice=Ethan vad_silence_ms=750\n"
@@ -85,11 +86,11 @@ def main():
             assert vm['provider']=='dashscope' and vm['backend']=='direct_omni' and vm['vad_silence_ms']==750 and vm['rnnoise_active'] is True
             assert vm['last_first_audio_sec']==0.71 and vm['last_search_sec']==1.65 and vm['turns_completed']==1
             assert vm['last_user_text']=='What is Syensqo?' and 'Syensqo' in vm['last_reply_text']
-            assert finished(post('voice/config/save',{'voice_provider':'minimax'})[1]['job'])['state']=='succeeded'
-            app.interaction.voice_log.write_text("[SPEECH_BACKEND] minimax_stream llm=MiniMax-M2.7-highspeed tts=speech-2.8-turbo vad_silence_ms=750\n[TIMING] minimax_first_audio_sec=1.350\n",encoding='utf-8')
+            assert finished(post('voice/config/save',{'voice_provider':'minimax','primary_language':'zh'})[1]['job'])['state']=='succeeded'
+            app.interaction.voice_log.write_text("[SPEECH_BACKEND] minimax_stream llm=MiniMax-M2.7-highspeed tts=speech-2.8-turbo lang=zh vad_silence_ms=750\n[TIMING] minimax_first_audio_sec=1.350\n",encoding='utf-8')
             vm_mm=request('/api/state')[1]['interaction']['voice_metrics']
-            assert vm_mm['provider']=='minimax' and vm_mm['backend']=='minimax_stream' and vm_mm['last_first_audio_sec']==1.35
-            assert finished(post('voice/config/save',{'voice_provider':'dashscope'})[1]['job'])['state']=='succeeded'
+            assert vm_mm['provider']=='minimax' and vm_mm['primary_language']=='zh' and vm_mm['backend']=='minimax_stream' and vm_mm['last_first_audio_sec']==1.35
+            assert finished(post('voice/config/save',{'voice_provider':'dashscope','primary_language':'en'})[1]['job'])['state']=='succeeded'
             assert finished(post('light/set',{'mode':'steady','rgb':[0,255,0]})[1]['job'])['state']=='succeeded'
             assert bridge.last_light==6
             assert post('point/record',headers={'Origin':'http://untrusted.invalid'})[0]==403
