@@ -1,7 +1,6 @@
 """LAN mapping/teaching console with explicitly started attended navigation."""
 from tour_finish import TourFinish
 from station_wait import current as station_wait_current, request_continue
-from voice_thinking import LABEL as THINKING_LABEL, allowed_context as thinking_allowed_context, release_turn as release_qa_gesture
 import argparse,copy,hashlib,io,json,math,mimetypes,os,queue,re,secrets,signal,socket,subprocess,threading,time,uuid,zipfile
 try:
     import fcntl
@@ -95,6 +94,7 @@ class InteractionManager:
         self.noise_capture_log=self.log_dir/'voice_calibration.log'
         self.gesture_proc=None;self.gesture_info=None;self.gesture_log=self.log_dir/'gesture_run.log'
         self._net_stop=threading.Event()
+        self._net_wake=threading.Event()
         self._net_probe={'ok':None,'rtt_ms':None,'host':'dashscope.aliyuncs.com','checked_at':0.0,'error':''}
         self._net_thread=threading.Thread(target=self._net_probe_loop,daemon=True)
         self._net_thread.start()
@@ -102,11 +102,14 @@ class InteractionManager:
     def _net_probe_loop(self):
         # Lightweight TCP RTT probe to the configured voice cloud host; never blocks HTTP handlers.
         while not self._net_stop.is_set():
+            self._net_wake.clear()
             host='dashscope.aliyuncs.com'
             port=443
             try:
                 cfg=load_voice_config(self.voice_config_path)
-                parsed=urlsplit(str(cfg.get('dashscope_ws_url') or ''))
+                provider=str(cfg.get('voice_provider') or 'dashscope').strip().lower()
+                raw_url=str(cfg.get('minimax_api_host') or 'https://api.minimaxi.com') if provider=='minimax' else str(cfg.get('dashscope_ws_url') or '')
+                parsed=urlsplit(raw_url if '://' in raw_url else f'https://{raw_url}')
                 if parsed.hostname:
                     host=parsed.hostname
                     port=parsed.port or (443 if parsed.scheme in ('wss','https') else 80)
@@ -121,7 +124,7 @@ class InteractionManager:
             except OSError as exc:
                 with self.lock:
                     self._net_probe={'ok':False,'rtt_ms':None,'host':host,'checked_at':time.time(),'error':type(exc).__name__}
-            self._net_stop.wait(10.0)
+            self._net_wake.wait(10.0)
 
     @staticmethod
     def _read_wifi_signal():
@@ -154,6 +157,7 @@ class InteractionManager:
         auto_restart=bool(isinstance(payload,dict) and payload.get('auto_restart'))
         with self.lock:
             cfg=save_voice_config(payload or {},self.voice_config_path)
+            self._net_wake.set()
             active=self.voice_active()
             restarted=False
             if active and auto_restart:
@@ -161,9 +165,14 @@ class InteractionManager:
                 self.stop_voice()
                 self.start_voice(mode=prev_mode)
                 restarted=True
+        prov_label='MiniMax' if cfg.get('voice_provider')=='minimax' else '阿里云百炼'
         if restarted:
-            mode='微信 Agent 知识库' if cfg.get('zenative_enabled') else '百炼直接联网查询'
+            if isinstance(payload,dict) and 'voice_provider' in payload and 'zenative_enabled' not in payload:
+                return {'config':cfg,'message':f'已切换为「{prov_label}」，语音对话已自动重启生效'}
+            mode='微信 Agent 知识库' if cfg.get('zenative_enabled') else (f'{prov_label}直接对话' if cfg.get('voice_provider')=='minimax' else '百炼直接联网查询')
             return {'config':cfg,'message':f'已切换为「{mode}」，语音对话已自动重启生效'}
+        if isinstance(payload,dict) and 'voice_provider' in payload and len(payload)<=2:
+            return {'config':cfg,'message':f'已切换默认语音引擎为「{prov_label}」'}
         suffix='（语音对话正在运行，请停止后重新开启使其生效）' if active else ''
         return {'config':cfg,'message':'语音配置与提示词已保存'+suffix}
 
@@ -277,7 +286,6 @@ class InteractionManager:
             return {'message':f'已通过 ROS2 语音节点开启语音对话（喊{wake_label}唤醒）'}
 
     def stop_voice(self):
-        self.stop_thinking()
         with self.lock:
             proc=self.voice_proc
             if not proc or proc.poll() is not None:
@@ -316,9 +324,6 @@ class InteractionManager:
             cmd=['python3','-u',str(script),'--action',action,'--loops',str(loops)]
             if speech:cmd+=['--speech',speech]
             if not announce and action!='all':cmd.append('--no-announce')
-            if label==THINKING_LABEL:
-                cmd=['python3','-u',str(self.root/'scripts/voice_thinking.py'),'--execute']
-                if turn_id:cmd+=['--turn-id',str(turn_id)]
             shell_cmd='source /opt/ros/humble/setup.bash && source /app/applications/install/setup.bash && exec ' + ' '.join(
                 subprocess.list2cmdline([arg]) if os.name=='nt' else "'" + arg.replace("'","'\"'\"'") + "'" for arg in cmd)
             with self.gesture_log.open('w') as handle:
@@ -329,11 +334,6 @@ class InteractionManager:
             display=label or ('全套动作语音循环演示' if action=='all' else '即时语音播报' if action=='none' else name_map.get(action,action))
             self.gesture_info={'turn_id':turn_id,'action':action,'label':display,'speech':speech,'loops':loops,'started':time.time()}
             return {'message':f'已触发：{display}'}
-
-    def stop_thinking(self):
-        if self.gesture_info and self.gesture_info.get('label')==THINKING_LABEL:
-            return self.stop_gesture()
-        return {'message':'没有自动思考动作'}
 
     def stop_gesture(self):
         with self.lock:
@@ -383,8 +383,8 @@ class InteractionManager:
         last_standby=-1;last_wake=-1;last_listen=-1;last_query=-1
         for idx,ln in enumerate(lines):
             if '待唤醒：' in ln or '回到待唤醒' in ln or '请重新唤醒' in ln:last_standby=idx
-            if '已唤醒「' in ln or '正在连接百炼' in ln:last_wake=idx
-            if '可以连续提问' in ln or '正在上传，请说话' in ln:last_listen=idx
+            if '已唤醒「' in ln or '正在连接百炼' in ln or '正在连接 MiniMax' in ln:last_wake=idx
+            if '可以连续提问' in ln or '正在上传，请说话' in ln or '正在聆听，请说话' in ln:last_listen=idx
             if '分流至 Zenative' in ln:last_query=idx
         latest_live=max(last_standby,last_wake,last_listen,last_query)
         if latest_live>=0:
@@ -440,13 +440,13 @@ class InteractionManager:
                 if m.group(1):cloud_connect_sec=round(float(m.group(1)),3)
             elif '[CLOUD] closing' in ln:
                 if running:cloud_state='standby'
-            elif '[CLOUD_RECONNECT]' in ln or '正在重新连接百炼' in ln:
+            elif '[CLOUD_RECONNECT]' in ln or '正在重新连接百炼' in ln or '正在重新连接 MiniMax' in ln:
                 reconnect_count+=1
                 if running:cloud_state='reconnecting'
                 if '[CLOUD_RECONNECT]' in ln:
                     rm=re.search(r'reason=(.+)$',ln)
                     if rm:last_error=rm.group(1).strip()[:120]
-            m=re.search(r'\[TIMING\]\s+(?:direct_omni|unified)_first_audio_sec=([0-9.]+)',ln)
+            m=re.search(r'\[TIMING\]\s+(?:direct_omni|unified|minimax)_first_audio_sec=([0-9.]+)',ln)
             if m:
                 first_audio_samples.append(float(m.group(1)))
             m=re.search(r'\[TURN_DONE\]\s+elapsed_sec=([0-9.]+)',ln)
@@ -470,13 +470,18 @@ class InteractionManager:
             elif '待唤醒：' in ln or '回到待唤醒' in ln:
                 if running:cloud_state='standby'
 
-        # Fallback: infer backend from unified_speech_policy.json if not yet logged
+        provider=str(cfg.get('voice_provider') or 'dashscope').strip().lower()
+        provider_label='MiniMax' if provider=='minimax' else '阿里云百炼'
+        # Fallback: infer backend from provider / unified_speech_policy.json if not yet logged
         if backend is None:
-            try:
-                usp=json.loads((self.root/'data/web_console/unified_speech_policy.json').read_text(encoding='utf-8'))
-                backend='unified_streaming_tts' if usp.get('enabled') is True else 'direct_omni'
-            except (OSError,ValueError):
-                backend='direct_omni'
+            if provider=='minimax':
+                backend='minimax_stream'
+            else:
+                try:
+                    usp=json.loads((self.root/'data/web_console/unified_speech_policy.json').read_text(encoding='utf-8'))
+                    backend='unified_streaming_tts' if usp.get('enabled') is True else 'direct_omni'
+                except (OSError,ValueError):
+                    backend='direct_omni'
         if vad_silence_ms is None:
             try:vad_silence_ms=int(os.environ.get('T800_VAD_SILENCE_MS','750'))
             except ValueError:vad_silence_ms=750
@@ -506,10 +511,12 @@ class InteractionManager:
             'health_label':health_label,
             'running':running,
             'mode':'qa' if (qa_flag or self.voice_mode=='qa') else ('wake' if v_active else 'idle'),
+            'provider':provider,
+            'provider_label':provider_label,
             'backend':backend,
             'vad_silence_ms':vad_silence_ms,
             'rnnoise_active':rnnoise_active,
-            'knowledge_route':'微信 Agent' if cfg.get('zenative_enabled') else '百炼联网',
+            'knowledge_route':'微信 Agent' if cfg.get('zenative_enabled') else ('MiniMax 直连' if provider=='minimax' else '百炼联网'),
             'cloud_state':cloud_state,
             'cloud_connect_sec':cloud_connect_sec,
             'last_first_audio_sec':last_fa,
@@ -551,6 +558,7 @@ class InteractionManager:
 
     def close(self):
         self._net_stop.set()
+        self._net_wake.set()
         try:self.stop_gesture()
         except Exception:pass
         try:self.stop_voice()
@@ -871,28 +879,6 @@ class App:
             print('[NAV_LATENCY]',json.dumps({'action':action,**timing}),flush=True)
         with self.lock:
             if key in self.keys:return self.keys[key]
-            if action in ('voice/thinking','voice/thinking_prepare'):
-                if abs(time.time()-float(payload.get('requested_at',0)))>3:raise ValueError('互动请求已过期')
-                turn_id=str(payload.get('turn_id') or '')
-                if not 1<=len(turn_id)<=100:raise ValueError('互动轮次无效')
-                current=self.state();reason=thinking_allowed_context(current)
-                if reason:raise ValueError('本轮不执行互动动作：'+reason)
-                busy=self.interaction.gesture_active()
-                ginfo=self.interaction.gesture_info or {}
-                same_turn=busy and ginfo.get('turn_id')==turn_id and ginfo.get('label')==THINKING_LABEL
-                if busy and not same_turn:result={'message':'已有动作正在执行，本轮不叠加'}
-                else:
-                    if action=='voice/thinking':release_qa_gesture(turn_id)
-                    if same_turn:result={'message':'已放行本轮预热动作' if action=='voice/thinking' else '本轮动作已预热'}
-                    else:result=self.interaction.run_gesture(action='thinking',speech='',loops=1,announce=False,label=THINKING_LABEL,turn_id=turn_id)
-                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
-                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
-            if action=='voice/thinking_stop':
-                turn_id=payload.get('turn_id')
-                if turn_id and (self.interaction.gesture_info or {}).get('turn_id')!=turn_id:result={'message':'旧轮次已结束'}
-                else:result=self.interaction.stop_thinking()
-                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
-                self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='navigation/finish':
                 result=self.tour_finish.start(self.state().get('points') or [])
                 job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':result['message'],'created':time.time(),'result':result}
@@ -1086,7 +1072,6 @@ class App:
             return self.interaction.run_gesture(action=gesture,speech=speech,loops=1,announce=False,label=f"站点「{point['name']}」讲解")
         if action.startswith(('point/','route/','navigation/')) or action=='goal/preview':self.require_route_context(payload,state)
         if action in ['navigation/start','navigation/check']:
-            self.interaction.stop_thinking()
             if not state['navigation_ready']:raise ValueError(state['navigation_reason'])
             if action=='navigation/start' and payload.get('attended') is not True:raise ValueError('请确认目标通道空地、手柄回中并有人待命')
             if action=='navigation/start' and self.interaction.voice_active():
@@ -1334,7 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
             payload=json.loads(body)
             if not isinstance(payload,dict) or not isinstance(payload.get('payload',{}),dict):raise ValueError('操作内容格式错误')
             action=payload.get('action');allowed={'odin/reset','mapping/start','localization/start','localization/initial_pose','runtime/stop','map/select','map/prepare','point/record','point/delete','point/update_script','point/perform','route/save','route/create','route/capture','route/finish','route/resume','route/simulate','simulation/pause','simulation/resume','simulation/stop','simulation/ahead_obstacle','simulation/crossing_person','simulation/clear_obstacles','goal/preview','navigation/start','navigation/check','navigation/stop','navigation/end_qa','voice/start','voice/stop','voice/capture_noise','voice/speak','voice/config/save','voice/config/reset','gesture/run','gesture/stop'}
-            if action not in allowed|{'navigation/continue','light/set','navigation/finish','voice/thinking','voice/thinking_prepare','voice/thinking_stop'}:raise ValueError('未知操作')
+            if action not in allowed|{'navigation/continue','light/set','navigation/finish'}:raise ValueError('未知操作')
             key=self.headers.get('Idempotency-Key')
             if not key or len(key)>128:raise ValueError('缺少操作编号，请刷新页面')
             job=self.app.submit(action,payload.get('payload',{}),key);self.respond(202,{'job':job})

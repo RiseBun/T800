@@ -16,11 +16,19 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 DEFAULT_ROBOT_NAME = "小科"
 DEFAULT_WAKE_WORDS = ["小科"]
 
+DEFAULT_VOICE_PROVIDER = "dashscope"
+VALID_VOICE_PROVIDERS = ("dashscope", "minimax")
+
 DEFAULT_DASHSCOPE_WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
 DEFAULT_DASHSCOPE_MODEL = "qwen3.5-omni-plus-realtime"
 DEFAULT_DASHSCOPE_VOICE = "Ethan"
 DEFAULT_DASHSCOPE_TTS_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
 DEFAULT_DASHSCOPE_TTS_MODEL = "qwen3-tts-flash"
+
+DEFAULT_MINIMAX_API_HOST = "https://api.minimaxi.com"
+DEFAULT_MINIMAX_LLM_MODEL = "MiniMax-M2.7-highspeed"
+DEFAULT_MINIMAX_TTS_MODEL = "speech-2.8-turbo"
+DEFAULT_MINIMAX_VOICE_ID = "male-qn-qingse"
 
 DEFAULT_ZENATIVE_API_HOST = "https://syensqo.api.zenative.cn"
 DEFAULT_ZENATIVE_CLIENT_ID = "cred_381996697943572480"
@@ -91,12 +99,18 @@ DEFAULT_VOICE_CONFIG: Dict[str, object] = {
     "robot_name": DEFAULT_ROBOT_NAME,
     "wake_words": list(DEFAULT_WAKE_WORDS),
     "wake_keywords_pinyin": DEFAULT_WAKE_KEYWORDS_PINYIN,
+    "voice_provider": DEFAULT_VOICE_PROVIDER,
     "dashscope_api_key": "",
     "dashscope_ws_url": DEFAULT_DASHSCOPE_WS_URL,
     "dashscope_model": DEFAULT_DASHSCOPE_MODEL,
     "dashscope_voice": DEFAULT_DASHSCOPE_VOICE,
     "dashscope_tts_url": DEFAULT_DASHSCOPE_TTS_URL,
     "dashscope_tts_model": DEFAULT_DASHSCOPE_TTS_MODEL,
+    "minimax_api_key": "",
+    "minimax_api_host": DEFAULT_MINIMAX_API_HOST,
+    "minimax_llm_model": DEFAULT_MINIMAX_LLM_MODEL,
+    "minimax_tts_model": DEFAULT_MINIMAX_TTS_MODEL,
+    "minimax_voice_id": DEFAULT_MINIMAX_VOICE_ID,
     "zenative_enabled": True,
     "zenative_api_host": DEFAULT_ZENATIVE_API_HOST,
     "zenative_client_id": DEFAULT_ZENATIVE_CLIENT_ID,
@@ -282,6 +296,20 @@ def _seed_local_env_defaults() -> Dict[str, str]:
                 dashscope_key = ""
     if dashscope_key:
         seeded["dashscope_api_key"] = dashscope_key
+
+    minimax_key = (os.environ.get("MINIMAX_API_KEY") or "").strip()
+    if not minimax_key:
+        mm_key_file = Path.home() / ".minimax_key"
+        if mm_key_file.is_file():
+            try:
+                minimax_key = mm_key_file.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                minimax_key = ""
+    if minimax_key:
+        seeded["minimax_api_key"] = minimax_key
+    minimax_host = (os.environ.get("MINIMAX_API_HOST") or "").strip()
+    if minimax_host:
+        seeded["minimax_api_host"] = minimax_host
 
     zen_file = _read_env_file(Path.home() / ".zenative_env")
     mapping = {
@@ -502,12 +530,18 @@ def _normalize_config(raw: Dict[str, object]) -> Dict[str, object]:
     cfg["wake_keywords_pinyin"] = custom_pinyin
 
     for str_key in (
+        "voice_provider",
         "dashscope_api_key",
         "dashscope_ws_url",
         "dashscope_model",
         "dashscope_voice",
         "dashscope_tts_url",
         "dashscope_tts_model",
+        "minimax_api_key",
+        "minimax_api_host",
+        "minimax_llm_model",
+        "minimax_tts_model",
+        "minimax_voice_id",
         "zenative_api_host",
         "zenative_client_id",
         "zenative_client_secret",
@@ -525,6 +559,11 @@ def _normalize_config(raw: Dict[str, object]) -> Dict[str, object]:
     ):
         cfg[str_key] = str(cfg.get(str_key) or "").strip()
 
+    provider = str(cfg.get("voice_provider") or DEFAULT_VOICE_PROVIDER).strip().lower()
+    if provider not in VALID_VOICE_PROVIDERS:
+        provider = DEFAULT_VOICE_PROVIDER
+    cfg["voice_provider"] = provider
+
     if not cfg["dashscope_ws_url"]:
         cfg["dashscope_ws_url"] = DEFAULT_DASHSCOPE_WS_URL
     if not cfg["dashscope_model"]:
@@ -535,6 +574,16 @@ def _normalize_config(raw: Dict[str, object]) -> Dict[str, object]:
         cfg["dashscope_tts_url"] = DEFAULT_DASHSCOPE_TTS_URL
     if not cfg["dashscope_tts_model"]:
         cfg["dashscope_tts_model"] = DEFAULT_DASHSCOPE_TTS_MODEL
+    if not cfg["minimax_api_host"]:
+        cfg["minimax_api_host"] = DEFAULT_MINIMAX_API_HOST
+    else:
+        cfg["minimax_api_host"] = cfg["minimax_api_host"].rstrip("/")
+    if not cfg["minimax_llm_model"]:
+        cfg["minimax_llm_model"] = DEFAULT_MINIMAX_LLM_MODEL
+    if not cfg["minimax_tts_model"]:
+        cfg["minimax_tts_model"] = DEFAULT_MINIMAX_TTS_MODEL
+    if not cfg["minimax_voice_id"]:
+        cfg["minimax_voice_id"] = DEFAULT_MINIMAX_VOICE_ID
     if not cfg["zenative_tool_name"]:
         cfg["zenative_tool_name"] = DEFAULT_ZENATIVE_TOOL_NAME
 
@@ -626,8 +675,8 @@ def reset_voice_config(
     previous = load_voice_config(cfg_path) if keep_secrets else {}
     fresh = _normalize_config({})
     if keep_secrets:
-        for secret_key in ("dashscope_api_key", "zenative_client_secret"):
-            if previous.get(secret_key) and not fresh.get(secret_key):
+        for secret_key in ("dashscope_api_key", "minimax_api_key", "zenative_client_secret"):
+            if previous.get(secret_key):
                 fresh[secret_key] = previous[secret_key]
     return save_voice_config(fresh, cfg_path)
 
@@ -645,8 +694,19 @@ def voice_process_env(cfg: Dict[str, object], base_env: Optional[Dict[str, str]]
     env = dict(os.environ if base_env is None else base_env)
     if config_path is not None:
         env["T800_VOICE_CONFIG_PATH"] = str(config_path)
+    env["T800_VOICE_PROVIDER"] = str(cfg.get("voice_provider") or DEFAULT_VOICE_PROVIDER)
     if cfg.get("dashscope_api_key"):
         env["DASHSCOPE_API_KEY"] = str(cfg["dashscope_api_key"])
+    if cfg.get("minimax_api_key"):
+        env["MINIMAX_API_KEY"] = str(cfg["minimax_api_key"])
+    if cfg.get("minimax_api_host"):
+        env["MINIMAX_API_HOST"] = str(cfg["minimax_api_host"])
+    if cfg.get("minimax_llm_model"):
+        env["MINIMAX_LLM_MODEL"] = str(cfg["minimax_llm_model"])
+    if cfg.get("minimax_tts_model"):
+        env["MINIMAX_TTS_MODEL"] = str(cfg["minimax_tts_model"])
+    if cfg.get("minimax_voice_id"):
+        env["MINIMAX_VOICE_ID"] = str(cfg["minimax_voice_id"])
     if cfg.get("zenative_enabled"):
         env["ZENATIVE_ENABLED"] = "1"
         env_map = {

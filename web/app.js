@@ -297,6 +297,9 @@ function syncVoiceConfigForm(cfg){
  const form=$('voiceConfigForm');
  if(voiceConfigDirty||form.contains(document.activeElement))return;
  if(!changed('voiceConfig',cfg))return;
+ $('vcVoiceProvider').value=cfg.voice_provider==='minimax'?'minimax':'dashscope';
+ $('providerDashscope').classList.toggle('selected',cfg.voice_provider!=='minimax');
+ $('providerMinimax').classList.toggle('selected',cfg.voice_provider==='minimax');
  $('vcRobotName').value=cfg.robot_name||'';
  $('vcWakeWords').value=Array.isArray(cfg.wake_words)?cfg.wake_words.join('\n'):(cfg.wake_words||'');
  $('vcWakePinyin').value=cfg.wake_keywords_pinyin||'';
@@ -306,6 +309,11 @@ function syncVoiceConfigForm(cfg){
  $('vcDashscopeVoice').value=cfg.dashscope_voice||'';
  $('vcDashscopeTtsUrl').value=cfg.dashscope_tts_url||'';
  $('vcDashscopeTtsModel').value=cfg.dashscope_tts_model||'';
+ $('vcMinimaxKey').value=cfg.minimax_api_key||'';
+ $('vcMinimaxHost').value=cfg.minimax_api_host||'https://api.minimaxi.com';
+ $('vcMinimaxLlmModel').value=cfg.minimax_llm_model||'MiniMax-M2.7-highspeed';
+ $('vcMinimaxTtsModel').value=cfg.minimax_tts_model||'speech-2.8-turbo';
+ $('vcMinimaxVoiceId').value=cfg.minimax_voice_id||'male-qn-qingse';
  $('vcZenativeEnabled').checked=cfg.zenative_enabled!==false;
  $('quickZenativeEnabled').checked=cfg.zenative_enabled!==false;
  $('vcZenativeHost').value=cfg.zenative_api_host||'';
@@ -326,6 +334,7 @@ function syncVoiceConfigForm(cfg){
 }
 function collectVoiceConfigPayload(){
  return {
+  voice_provider:$('vcVoiceProvider').value,
   robot_name:$('vcRobotName').value.trim(),
   wake_words:$('vcWakeWords').value,
   wake_keywords_pinyin:$('vcWakePinyin').value,
@@ -335,6 +344,11 @@ function collectVoiceConfigPayload(){
   dashscope_voice:$('vcDashscopeVoice').value.trim(),
   dashscope_tts_url:$('vcDashscopeTtsUrl').value.trim(),
   dashscope_tts_model:$('vcDashscopeTtsModel').value.trim(),
+  minimax_api_key:$('vcMinimaxKey').value.trim(),
+  minimax_api_host:$('vcMinimaxHost').value.trim(),
+  minimax_llm_model:$('vcMinimaxLlmModel').value.trim(),
+  minimax_tts_model:$('vcMinimaxTtsModel').value.trim(),
+  minimax_voice_id:$('vcMinimaxVoiceId').value.trim(),
   zenative_enabled:$('vcZenativeEnabled').checked,
   zenative_api_host:$('vcZenativeHost').value.trim(),
   zenative_client_id:$('vcZenativeClientId').value.trim(),
@@ -352,7 +366,7 @@ function collectVoiceConfigPayload(){
   interrupt_prompt:$('vcInterruptPrompt').value.trim(),
  };
 }
-for(const node of document.querySelectorAll('#voiceConfigForm input,#voiceConfigForm textarea')){
+for(const node of document.querySelectorAll('#voiceConfigForm input,#voiceConfigForm textarea,#voiceConfigForm select')){
  node.addEventListener('input',()=>{voiceConfigDirty=true;$('voiceConfigDirtyBadge').hidden=false;});
  node.addEventListener('change',()=>{voiceConfigDirty=true;$('voiceConfigDirtyBadge').hidden=false;});
 }
@@ -489,7 +503,7 @@ function renderVoiceHealth(vm){
  badge.textContent=vm.health_label||'未运行';
  badge.className='drawer-badge'+(badgeCls?' '+badgeCls:'');
 
- const backendLabel=vm.backend==='unified_streaming_tts'?'Unified TTS':'Direct Omni';
+ const backendLabel=vm.backend==='minimax_stream'?'MiniMax 流式语音':vm.backend==='unified_streaming_tts'?'百炼 Unified TTS':'百炼 Direct Omni';
  const rnLabel=vm.rnnoise_active===true?' · RNNoise 降噪':vm.rnnoise_active===false?' · 基础降噪':'';
  $('vmProfileLine').textContent=`${backendLabel} · VAD ${vm.vad_silence_ms||750}ms · ${vm.knowledge_route||'百炼联网'}${rnLabel}`;
 
@@ -660,6 +674,16 @@ async function refreshVoiceLog(){
 $('voiceLogSource').addEventListener('change',refreshVoiceLog);
 $('voiceTerminal').addEventListener('toggle',refreshVoiceLog);
 setInterval(refreshVoiceLog,1000);
+for(const btn of [$('providerDashscope'),$('providerMinimax')]){
+ btn.addEventListener('click',()=>{
+  const prov=btn.dataset.voiceProvider==='minimax'?'minimax':'dashscope';
+  if($('vcVoiceProvider').value===prov)return;
+  $('vcVoiceProvider').value=prov;
+  $('providerDashscope').classList.toggle('selected',prov!=='minimax');
+  $('providerMinimax').classList.toggle('selected',prov==='minimax');
+  send('voice/config/save',{voice_provider:prov,auto_restart:true});
+ });
+}
 $('quickZenativeEnabled').addEventListener('change',event=>{
  const enabled=event.target.checked;
  $('vcZenativeEnabled').checked=enabled;

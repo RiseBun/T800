@@ -1046,14 +1046,10 @@ def main():
                 station_wait.__exit__(None,None,None)
                 _stop_qa(qa_proc)
                 try:
-                    from voice_thinking import stop_request
-                    stop_request()  # Fail closed: do not walk while an upper-body action remains.
-                finally:
-                    try:
-                        QA_ACTIVE_FLAG.unlink(missing_ok=True)
-                        QA_STOP_FLAG.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                    QA_ACTIVE_FLAG.unlink(missing_ok=True)
+                    QA_STOP_FLAG.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
             if not quit_ev.is_set():
                 write_progress(st_idx, 'QA_ENDING', f'站点「{st_name}」问答结束，准备前往下一站…', force=True)

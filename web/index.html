@@ -421,9 +421,17 @@
             <button class="secondary wide" id="captureVoiceNoise" disabled>采集环境底噪（安静约 3 秒）</button>
             <p class="muted" id="voiceNoiseStatus" role="status">点击后请保持安静约 3 秒。</p>
 
+            <div class="provider-row">
+              <span class="field-label-inline">对话引擎</span>
+              <div class="provider-switch" role="group" aria-label="语音对话服务商">
+                <button type="button" class="small-button selected" id="providerDashscope" data-voice-provider="dashscope">阿里云百炼</button>
+                <button type="button" class="small-button" id="providerMinimax" data-voice-provider="minimax">MiniMax</button>
+              </div>
+            </div>
+
             <label class="check-row compact-check">
               <input type="checkbox" id="quickZenativeEnabled" checked>
-              <span>启用微信 Agent 知识库（关闭则改用百炼直连联网，延迟更低）</span>
+              <span>启用微信 Agent 知识库（关闭则直连当前所选引擎）</span>
             </label>
           </div>
 
@@ -497,7 +505,12 @@
               <p class="muted">密钥默认掩码保护；修改后点击底部保存即可写入本机配置。</p>
 
               <details class="config-group">
-                <summary>1. 机器人名称与唤醒词</summary>
+                <summary>1. 机器人名称、引擎与唤醒词</summary>
+                <label for="vcVoiceProvider">默认语音对话引擎</label>
+                <select id="vcVoiceProvider">
+                  <option value="dashscope">阿里云百炼（Direct Omni 实时语音）</option>
+                  <option value="minimax">MiniMax 中国大陆（流式 LLM + WS TTS）</option>
+                </select>
                 <label for="vcRobotName">机器人名称</label>
                 <input id="vcRobotName" maxlength="80" placeholder="例如：小科" autocomplete="off">
                 <label for="vcWakeWords">唤醒词列表（换行或逗号分隔）</label>
@@ -528,7 +541,36 @@
               </details>
 
               <details class="config-group">
-                <summary>3. 微信 Agent（Zenative）接口</summary>
+                <summary>3. MiniMax API（中国大陆）</summary>
+                <label for="vcMinimaxKey">MiniMax API Key（MINIMAX_API_KEY）</label>
+                <div class="secret-input-row">
+                  <input id="vcMinimaxKey" type="password" placeholder="sk-cp-..." autocomplete="off">
+                  <button type="button" class="small-button secret-toggle" data-toggle-secret="vcMinimaxKey">显示</button>
+                </div>
+                <label for="vcMinimaxHost">API 服务地址</label>
+                <input id="vcMinimaxHost" type="text" placeholder="https://api.minimaxi.com" autocomplete="off">
+                <div class="form-row">
+                  <label>对话模型（LLM）
+                    <select id="vcMinimaxLlmModel">
+                      <option value="MiniMax-M2.7-highspeed">MiniMax-M2.7-highspeed（推荐）</option>
+                      <option value="MiniMax-M3.1-Flash">MiniMax-M3.1-Flash</option>
+                      <option value="MiniMax-M2.5-highspeed">MiniMax-M2.5-highspeed</option>
+                      <option value="MiniMax-M3">MiniMax-M3</option>
+                    </select>
+                  </label>
+                  <label>语音合成模型（TTS）
+                    <select id="vcMinimaxTtsModel">
+                      <option value="speech-2.8-turbo">speech-2.8-turbo（低延迟）</option>
+                      <option value="speech-2.8-hd">speech-2.8-hd（高清）</option>
+                    </select>
+                  </label>
+                </div>
+                <label for="vcMinimaxVoiceId">MiniMax 音色 ID</label>
+                <input id="vcMinimaxVoiceId" type="text" placeholder="male-qn-qingse" autocomplete="off">
+              </details>
+
+              <details class="config-group">
+                <summary>4. 微信 Agent（Zenative）接口</summary>
                 <label class="check-row">
                   <input type="checkbox" id="vcZenativeEnabled" checked>
                   <span>启用微信 Agent 专业问答分流</span>
@@ -551,7 +593,7 @@
               </details>
 
               <details class="config-group">
-                <summary>4. 语音对话提示词</summary>
+                <summary>5. 语音对话提示词</summary>
                 <label for="vcExhibitionLeaders">展览来访领导名单</label>
                 <textarea id="vcExhibitionLeaders" class="script-textarea" rows="5" aria-describedby="vcExhibitionLeadersHint"></textarea>
                 <p class="muted" id="vcExhibitionLeadersHint">每行填写一位领导的姓名和职务，用「–」分隔。</p>
