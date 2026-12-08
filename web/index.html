@@ -11,30 +11,30 @@
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg width="26" height="28" viewBox="0 0 31 34">
+        <svg width="24" height="26" viewBox="0 0 31 34">
           <path d="M5 13V5h21v8M2 17h27v12H2zM10 29v4m11-4v4M10 9h2m7 0h2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
       <div>
         <strong>Embuddy</strong>
-        <span>T800 Pro 现场控制台</span>
+        <span>T800 Pro 控制台</span>
       </div>
     </div>
 
     <div class="topbar-status">
       <div class="status-pill" id="topLocPill" hidden><i></i><span id="topLocText">未定位</span></div>
       <div class="status-pill" id="topVoicePill" hidden><i></i><span id="topVoiceText">语音待命</span></div>
-      <div class="live-badge" id="liveBadge"><i></i><span id="connection">正在连接机器人</span></div>
+      <div class="live-badge" id="liveBadge"><i></i><span id="connection">正在连接</span></div>
     </div>
 
     <div class="topbar-actions">
-      <button class="primary topbar-cta" id="openQaConsole" aria-label="打开各站点语音对话统一开关窗口">🎙 站点问答总控</button>
-      <button class="quiet" id="helpButton" aria-label="打开使用说明">使用说明</button>
+      <button class="primary topbar-cta" id="openQaConsole" aria-label="打开各站点语音对话统一开关窗口">🎙 问答总控</button>
+      <button class="quiet" id="helpButton" aria-label="打开使用说明">说明</button>
     </div>
   </header>
 
   <div class="workspace">
-    <nav class="rail" aria-label="操作模块">
+    <nav class="rail" aria-label="主功能区">
       <button class="tab active" data-tab="mapping">
         <span class="tab-indicator" id="tabDotMapping"></span>
         <svg viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zm6-2v16m6-14v16"/></svg>
@@ -103,13 +103,13 @@
     </main>
 
     <aside class="control-panel">
-      <!-- 01 建图 -->
+      <!-- ==================== 01 建图 ==================== -->
       <section class="panel-page" id="page-mapping">
         <div class="page-heading">
           <span class="step-number">01</span>
           <div>
-            <h1>建一张新地图</h1>
-            <p>启动后，使用遥控器移动机器人采集环境。</p>
+            <h1>建图采集</h1>
+            <p>开启后遥控移动机器人，结束时自动生成二维底图。</p>
           </div>
         </div>
 
@@ -118,18 +118,20 @@
             <i id="mappingDot"></i>
             <div class="status-copy">
               <strong id="mappingStatus">尚未开始</strong>
-              <span id="mappingDetail">先确认雷达朝前、周围无遮挡。</span>
+              <span id="mappingDetail">确认雷达朝前、周围无遮挡。</span>
             </div>
           </div>
 
-          <div class="mapping-view-toggle" role="group" aria-label="建图显示">
+          <div class="action-pair">
+            <button class="primary" id="startMapping">开启建图</button>
+            <button class="secondary" id="stopMapping" disabled>结束并保存</button>
+          </div>
+
+          <div class="mapping-view-toggle" role="group" aria-label="建图画面切换">
             <button id="showFloor" class="selected">实时二维预览</button>
             <button id="showCloud">点云俯视</button>
           </div>
-          <p class="muted" id="floorPreviewInfo">采集时在线估计地面和障碍；结束后用完整录包生成最终底图。</p>
-
-          <button class="primary wide" id="startMapping">开启建图</button>
-          <button class="secondary wide" id="stopMapping" disabled>结束并保存地图</button>
+          <p class="muted" id="floorPreviewInfo">实时估计地面与障碍；结束后用完整录包生成最终底图。</p>
 
           <div class="metrics">
             <div class="metric-tile"><span>已采集</span><strong id="mappingTime">—</strong></div>
@@ -138,45 +140,55 @@
           </div>
         </div>
 
-        <div class="panel-card odin-recovery">
-          <h2>Odin 状态与重置</h2>
-          <strong id="odinHealthStatus">等待实时传感器检查</strong>
-          <p class="muted" id="odinResetReason">正常建图不必重置；异常时先结束建图或定位。</p>
-          <label class="odin-confirm">
-            <input type="checkbox" id="odinStationary">
-            <span>机器人和头部已停稳，雷达朝前无遮挡</span>
-          </label>
-          <button class="secondary wide" id="resetOdin" disabled>重置 Odin 并检查</button>
-          <p class="footnote">仅重启雷达，不控制机器人运动；已保存地图和路线保留。恢复后，使用旧地图需重新定位。</p>
-        </div>
-
-        <div class="panel-card">
-          <h2>已保存的采集</h2>
-          <p class="muted">新采集结束后自动生成二维底图；已有采集仍可手动生成。</p>
-          <div id="sessions" class="session-list">
-            <p class="empty-copy">暂无采集记录</p>
+        <details class="panel-card drawer-card odin-recovery" id="odinDrawer">
+          <summary>
+            <span>Odin 雷达状态与重置</span>
+            <span class="drawer-badge" id="odinHealthStatus">检查中</span>
+          </summary>
+          <div class="drawer-body">
+            <p class="muted" id="odinResetReason">正常建图无需重置；异常时先结束建图或定位。</p>
+            <label class="check-row">
+              <input type="checkbox" id="odinStationary">
+              <span>机器人和头部已停稳，雷达朝前无遮挡</span>
+            </label>
+            <button class="secondary wide" id="resetOdin" disabled>重置 Odin 并检查</button>
+            <p class="footnote">仅重启雷达，保留已有地图和路线；恢复后旧地图需重新定位。</p>
           </div>
-          <p class="footnote">建图与定位使用同一套雷达，不能同时运行。保存期间请保持网页连接。</p>
-        </div>
+        </details>
+
+        <details class="panel-card drawer-card" id="sessionsDrawer">
+          <summary>
+            <span>历史采集记录</span>
+            <span class="drawer-badge" id="sessionCountBadge">0 条</span>
+          </summary>
+          <div class="drawer-body">
+            <p class="muted">可为历史采集手动重新生成二维底图。</p>
+            <div id="sessions" class="session-list">
+              <p class="empty-copy">暂无采集记录</p>
+            </div>
+          </div>
+        </details>
       </section>
 
-      <!-- 02 定位 -->
+      <!-- ==================== 02 定位 ==================== -->
       <section class="panel-page" id="page-localization" hidden>
         <div class="page-heading">
           <span class="step-number">02</span>
           <div>
-            <h1>在地图中定位</h1>
-            <p>使用当前雷达点云，自动寻找所在位置。</p>
+            <h1>地图定位</h1>
+            <p>选择地图并自动匹配雷达位置，完成后进入路线。</p>
           </div>
         </div>
 
         <div class="panel-card">
-          <label for="mapSelect" class="field-label-top">选择地图</label>
-          <select id="mapSelect"><option value="">暂无可用地图</option></select>
-          <div class="map-tools">
-            <button id="exportMap" class="quiet">导出地图包</button>
-            <label class="quiet file-button">导入地图包<input id="importMap" type="file" accept=".zip,application/zip" hidden></label>
+          <div class="field-header">
+            <label for="mapSelect" class="field-label-top">当前地图</label>
+            <div class="inline-links">
+              <button id="exportMap" class="link-btn">导出</button>
+              <label class="link-btn file-button">导入<input id="importMap" type="file" accept=".zip,application/zip" hidden></label>
+            </div>
           </div>
+          <select id="mapSelect"><option value="">暂无可用地图</option></select>
 
           <div class="task-status">
             <i id="localizationDot"></i>
@@ -186,355 +198,411 @@
             </div>
           </div>
 
-          <button class="primary wide" id="startLocalization">开启自动定位</button>
-          <button class="secondary wide" id="stopLocalization" disabled>结束定位</button>
-          <button class="primary wide" id="openMapRoutes" disabled>查看此地图的路线 →</button>
+          <div class="action-pair">
+            <button class="primary" id="startLocalization">开启定位</button>
+            <button class="secondary" id="stopLocalization" disabled>结束定位</button>
+          </div>
+          <button class="primary wide cta-next" id="openMapRoutes" disabled>进入此地图路线 →</button>
         </div>
 
-        <div class="panel-card">
-          <h2>辅助定位与路径预览</h2>
-          <button class="secondary wide" id="pickInitialPose" disabled>在地图上点选大概位置（辅助定位）</button>
-          <button class="secondary wide" id="pickGoal" disabled>在地图上选目标并预览</button>
-          <div class="notice" id="previewNotice">路径预览不会驱动机器人。当前标记为雷达位置，机体定位仍待验证。</div>
-        </div>
-
-        <div class="panel-card subtle-card">
-          <h2>看不到位置？</h2>
-          <p class="muted">首次全局搜索可能需要约一分钟。保持雷达朝前，尽量看到墙面和室内物体；低头、遮挡或重复空间可能无法确认位置。</p>
-        </div>
+        <details class="panel-card drawer-card" id="locToolsDrawer">
+          <summary>
+            <span>辅助定位与路径预览</span>
+            <span class="drawer-badge">工具</span>
+          </summary>
+          <div class="drawer-body">
+            <button class="secondary wide" id="pickInitialPose" disabled>地图点选初始位置（辅助搜索）</button>
+            <button class="secondary wide" id="pickGoal" disabled>地图选点预览候选路径</button>
+            <div class="notice" id="previewNotice">路径预览仅用于检查可通行性，不会驱动机器人运动。</div>
+            <p class="footnote">首次全局搜索约需 1 分钟，请保持雷达朝向室内墙面与明显物体，避免遮挡。</p>
+          </div>
+        </details>
       </section>
 
-      <!-- 03 路线 -->
+      <!-- ==================== 03 路线 ==================== -->
       <section class="panel-page" id="page-routes" hidden>
         <div class="page-heading">
           <span class="step-number">03</span>
           <div>
-            <h1>路线与示教点位</h1>
-            <p>新建路线 → 遥控逐站采点 → 完成并保存。</p>
+            <h1>路线与导览</h1>
+            <p>选择路线执行导览、遥控采点或离线模拟。</p>
           </div>
         </div>
 
-        <div class="notice route-map-context">
+        <div class="context-bar route-map-context">
           <strong id="routeMapName">尚未选择地图</strong>
-          <span id="routeMapState">先选择地图并完成定位，再管理该地图的路线</span>
+          <span id="routeMapState">请先选择地图并完成定位</span>
         </div>
 
         <div id="routePrerequisite" class="panel-card">
           <h2 id="routeGateTitle">先选择地图并完成定位</h2>
-          <p class="muted" id="routeGateDetail">在定位页选择地图，定位成功后显示这张地图的已有路线和新建入口。</p>
-          <button class="primary wide" id="goToLocalization">去选择地图并定位</button>
+          <p class="muted" id="routeGateDetail">在定位页完成当前地图定位后，即可管理路线与启动导览。</p>
+          <button class="primary wide" id="goToLocalization">前往定位页</button>
           <button class="quiet wide" id="exitGateSimulation" hidden>退出已暂停的模拟</button>
         </div>
 
         <div id="routeEditor" hidden>
-          <div class="panel-card">
-            <label for="routeSelect" class="field-label-top">此地图已有路线</label>
+          <!-- 顶部固定：当前路线选择 -->
+          <div class="panel-card compact-card">
+            <label for="routeSelect" class="field-label-top">当前路线</label>
             <select id="routeSelect"><option value="">请新建或选择路线</option></select>
-            <div class="new-route">
-              <label for="routeName">新路线名称</label>
-              <div class="add-stop">
-                <input id="routeName" maxlength="100" placeholder="例如：一楼导览" autocomplete="off">
-                <button class="primary" id="createRoute">新建路线</button>
-              </div>
-            </div>
-            <div class="notice" id="routeContext">先新建一条路线，再开始确定点位。</div>
-            <button class="secondary wide" id="resumeRoute" hidden>继续采集这条路线</button>
+            <p class="muted compact-note" id="routeContext">先新建或选择一条路线。</p>
           </div>
 
-          <div class="panel-card nav-highlight-card">
-            <h2>实机点到点导航</h2>
-            <label for="navigationTarget">执行目标</label>
-            <select id="navigationTarget"><option value="route">按路线顺序逐站前往</option></select>
-            <label for="arrivalMode">停靠方式</label>
-            <select id="arrivalMode">
-              <option value="tour">导览停靠 · 80厘米 / 8°</option>
-              <option value="saved">使用保存点位的精度</option>
-            </select>
-            <p class="muted">导览停靠保留有效速度、提前停车；停稳并满足容差后才算到站。</p>
-            <label for="navigationController">导航控制器</label>
-            <select id="navigationController">
-              <option value="nav2" selected>Nav2 平滑避障（推荐）</option>
-              <option value="standard">标准逐站控制器</option>
-              <option value="goal_seeking">目标收敛控制器（实验）</option>
-            </select>
-            <label class="navigation-attended">
-              <input id="navigationAttended" type="checkbox">
-              <span>目标通道空地已确认，手柄回中且有人待命</span>
-            </label>
-            <button class="secondary wide" id="checkNavigation" disabled>无运动检查</button>
-            <button class="primary wide" id="goFirstStation" disabled>① 先前往 1 号点就位</button>
-            <button class="primary wide" id="startNavigation" disabled>② 开始正式导览</button>
-            <p class="footnote" id="navigationReason">选择已保存路线并完成定位。</p>
+          <!-- 二级分段切换：导览执行 / 采点编排 / 模拟测试 -->
+          <div class="subtabs" role="tablist" aria-label="路线子功能">
+            <button type="button" class="subtab active" data-subtab-group="routes" data-subtab="nav">导览执行</button>
+            <button type="button" class="subtab" data-subtab-group="routes" data-subtab="edit">采点编排</button>
+            <button type="button" class="subtab" data-subtab-group="routes" data-subtab="sim">模拟测试</button>
           </div>
 
-          <div class="panel-card">
-            <h2 id="nextStopHeading">确定下一站</h2>
-            <label for="pointName">站点名称（可选）</label>
-            <input id="pointName" maxlength="100" placeholder="例如：入口、展区、服务台" autocomplete="off">
-            <div class="task-status">
-              <i id="captureDot"></i>
-              <div class="status-copy">
-                <strong id="captureStatus">等待选择路线</strong>
-                <span id="captureDetail">选中路线后，遥控到位、调整朝向并停稳。</span>
-              </div>
+          <!-- 子页 3A：导览执行 -->
+          <div class="subpanel" id="subpanel-routes-nav">
+            <div class="panel-card nav-highlight-card">
+              <h2>实机导览控制</h2>
+              <label for="navigationTarget" class="field-label-top">执行范围</label>
+              <select id="navigationTarget"><option value="route">按路线顺序逐站前往</option></select>
+
+              <label class="check-row safety-box">
+                <input id="navigationAttended" type="checkbox">
+                <span>已确认通道空旷、手柄回中且现场有人看护</span>
+              </label>
+
+              <button class="primary wide" id="goFirstStation" disabled>① 先前往 1 号点就位</button>
+              <button class="primary wide" id="startNavigation" disabled>② 开始正式导览</button>
+              <button class="secondary wide" id="checkNavigation" disabled>无运动预检</button>
+              <p class="footnote" id="navigationReason">选择已保存路线并完成定位。</p>
+
+              <details class="inline-details">
+                <summary>高级参数（停靠精度 / 控制器）</summary>
+                <label for="arrivalMode">停靠方式</label>
+                <select id="arrivalMode">
+                  <option value="tour">导览停靠 · 80厘米 / 8°</option>
+                  <option value="saved">使用保存点位的精度</option>
+                </select>
+                <label for="navigationController">导航控制器</label>
+                <select id="navigationController">
+                  <option value="nav2" selected>Nav2 平滑避障（推荐）</option>
+                  <option value="standard">标准逐站控制器</option>
+                  <option value="goal_seeking">目标收敛控制器（实验）</option>
+                </select>
+              </details>
             </div>
-            <button class="primary wide" id="recordPoint" disabled>记录为当前路线的下一站</button>
-            <div class="notice amber">记录包含位置和机体参考朝向。实机导航为现场看护测试，到点停稳后进入下一站；目标通道受阻时停车。</div>
-            <details class="tolerance">
-              <summary>到点容差</summary>
-              <div class="form-row">
-                <label>位置（米）<input id="positionTolerance" type="number" min="0.03" max="1" step="0.01" value="0.20"></label>
-                <label>朝向（度）<input id="yawTolerance" type="number" min="1" max="45" step="1" value="10"></label>
+          </div>
+
+          <!-- 子页 3B：采点编排 -->
+          <div class="subpanel" id="subpanel-routes-edit" hidden>
+            <div class="panel-card">
+              <div class="list-heading">
+                <h2 id="nextStopHeading">确定下一站</h2>
+                <button class="link-btn" id="resumeRoute" hidden>继续追加采点</button>
               </div>
-              <p class="muted">作为后续验收目标，不代表已达到的实际精度。</p>
+              <label for="pointName" class="field-label-top">站点名称（可选）</label>
+              <input id="pointName" maxlength="100" placeholder="例如：入口、展区、服务台" autocomplete="off">
+              <div class="task-status">
+                <i id="captureDot"></i>
+                <div class="status-copy">
+                  <strong id="captureStatus">等待选择路线</strong>
+                  <span id="captureDetail">遥控到位、调整朝向并停稳。</span>
+                </div>
+              </div>
+              <button class="primary wide" id="recordPoint" disabled>记录为当前路线下一站</button>
+              <details class="inline-details">
+                <summary>到点容差设置</summary>
+                <div class="form-row">
+                  <label>位置（米）<input id="positionTolerance" type="number" min="0.03" max="1" step="0.01" value="0.20"></label>
+                  <label>朝向（度）<input id="yawTolerance" type="number" min="1" max="45" step="1" value="10"></label>
+                </div>
+              </details>
+            </div>
+
+            <div class="panel-card">
+              <div class="list-heading">
+                <h2>停靠顺序</h2>
+                <span id="stopCount">0 站</span>
+              </div>
+              <div id="routeStops" class="route-stops">
+                <p class="empty-copy">记录第一站后，会自动添加到这里。</p>
+              </div>
+              <button class="primary wide" id="saveRoute" disabled>完成并保存路线</button>
+            </div>
+
+            <details class="panel-card drawer-card">
+              <summary>
+                <span>新建路线与点位库</span>
+                <span class="drawer-badge" id="pointCount">0 个</span>
+              </summary>
+              <div class="drawer-body">
+                <div class="new-route">
+                  <label for="routeName" class="field-label-top">新建路线</label>
+                  <div class="add-stop">
+                    <input id="routeName" maxlength="100" placeholder="例如：一楼导览" autocomplete="off">
+                    <button class="primary" id="createRoute">新建</button>
+                  </div>
+                </div>
+                <div class="section-divider"></div>
+                <label for="pointPicker" class="field-label-top">复用已有点位加入当前路线</label>
+                <div class="add-stop">
+                  <select id="pointPicker" aria-label="选择已有点位"><option value="">暂无已有点位</option></select>
+                  <button class="secondary" id="addStop">加入</button>
+                </div>
+                <div class="section-divider"></div>
+                <div id="pointsList" class="point-list"></div>
+              </div>
             </details>
           </div>
 
-          <div class="panel-card">
-            <div class="list-heading">
-              <h2>当前路线停靠顺序</h2>
-              <span id="stopCount">0 站</span>
-            </div>
-            <div id="routeStops" class="route-stops">
-              <p class="empty-copy">记录第一站后，会自动添加到这里。</p>
-            </div>
-            <button class="primary wide" id="saveRoute" disabled>完成采点并保存路线</button>
-            <details class="tolerance">
-              <summary>复用已有点位</summary>
-              <div class="add-stop">
-                <select id="pointPicker" aria-label="选择已有点位"><option value="">暂无已有点位</option></select>
-                <button class="secondary" id="addStop">加入路线</button>
+          <!-- 子页 3C：模拟测试 -->
+          <div class="subpanel" id="subpanel-routes-sim" hidden>
+            <div class="panel-card route-simulation">
+              <h2>软件路线模拟</h2>
+              <p class="muted" id="simulationStatus">选中已保存路线，查看各段规划路径</p>
+              <button class="primary wide" id="simulateRoute" disabled>开始模拟所选路线</button>
+              <div class="simulation-controls">
+                <button class="secondary" id="pauseSimulation" hidden>暂停模拟</button>
+                <button class="secondary" id="resumeSimulation" hidden>继续模拟</button>
+                <button class="quiet" id="stopSimulation" hidden>退出模拟</button>
               </div>
-            </details>
-            <details class="tolerance">
-              <summary>点位管理 <span id="pointCount">0 个</span></summary>
-              <div id="pointsList" class="point-list"></div>
-            </details>
-            <div class="notice">每采集一站都会自动保存路线草稿，刷新网页后可以继续。最后点击上方按钮完成路线；“预览”只显示候选路径，不会自动移动。</div>
-          </div>
 
-          <div class="panel-card route-simulation">
-            <h2>路线模拟</h2>
-            <p class="muted" id="simulationStatus">选中已保存路线，查看各段规划路径</p>
-            <button class="secondary wide" id="simulateRoute" disabled>模拟所选路线</button>
-            <div class="simulation-controls">
-              <button class="quiet" id="pauseSimulation" hidden>暂停模拟</button>
-              <button class="quiet" id="resumeSimulation" hidden>继续模拟</button>
-              <button class="quiet" id="stopSimulation" hidden>退出模拟</button>
+              <div class="section-divider"></div>
+              <h2>避障测试（仅虚拟模拟）</h2>
+              <div class="simulation-obstacles">
+                <button class="secondary" id="addSimObstacle" disabled>前方加入障碍</button>
+                <button class="secondary" id="addSimPerson" disabled>模拟行人横穿</button>
+                <button class="quiet clear" id="clearSimObstacles" disabled>清除模拟障碍</button>
+              </div>
+              <p class="muted" id="simulationObstacleInfo">只用于软件模拟，不控制真实机器人。</p>
+              <p class="muted" id="simulationDetail">从第一站出发，按保存顺序逐站模拟。</p>
+              <div class="notice amber" id="simulationFailures" hidden></div>
             </div>
-            <div class="simulation-obstacles">
-              <button class="secondary" id="addSimObstacle" disabled>前方加入障碍</button>
-              <button class="secondary" id="addSimPerson" disabled>模拟行人横穿</button>
-              <button class="quiet clear" id="clearSimObstacles" disabled>清除模拟障碍</button>
-            </div>
-            <p class="muted" id="simulationObstacleInfo">只用于模拟，不控制真实机器人。</p>
-            <p class="muted" id="simulationDetail">从第一站出发，按保存顺序逐站模拟。不控制真实机器人。</p>
-            <div class="notice amber" id="simulationFailures" hidden></div>
           </div>
         </div>
       </section>
 
-      <!-- 04 互动 -->
+      <!-- ==================== 04 互动 ==================== -->
       <section class="panel-page" id="page-interaction" hidden>
         <div class="page-heading">
           <span class="step-number">04</span>
           <div>
-            <h1>语音与导览动作</h1>
-            <p>控制语音对话、即时播报、上肢与灵巧手动作，编排各站点讲解与停留行为。</p>
+            <h1>语音与导览互动</h1>
+            <p>控制语音对话、动作播报、灯效与各站点讲解脚本。</p>
           </div>
         </div>
 
-        <!-- 语音对话控制 -->
-        <div class="panel-card">
-          <h2 id="voiceHeading">语音对话（小科 唤醒）</h2>
-          <div class="task-status">
-            <i id="voiceDot"></i>
-            <div class="status-copy">
-              <strong id="voiceStatus">未开启</strong>
-              <span id="voiceDetail">点击下方开启后，喊“小科”即可语音对话。</span>
-              <div id="voiceProgressWrap" class="voice-progress" hidden>
-                <div class="voice-progress-track">
-                  <div id="voiceProgressBar" class="voice-progress-bar"></div>
+        <!-- 二级分段切换：语音对话 / 动作播报 / 站点脚本 -->
+        <div class="subtabs" role="tablist" aria-label="互动子功能">
+          <button type="button" class="subtab active" data-subtab-group="interaction" data-subtab="voice">语音对话</button>
+          <button type="button" class="subtab" data-subtab-group="interaction" data-subtab="act">动作播报</button>
+          <button type="button" class="subtab" data-subtab-group="interaction" data-subtab="scripts">站点脚本</button>
+        </div>
+
+        <!-- 子页 4A：语音对话 -->
+        <div class="subpanel" id="subpanel-interaction-voice">
+          <div class="panel-card">
+            <h2 id="voiceHeading">语音对话（小科 唤醒）</h2>
+            <div class="task-status">
+              <i id="voiceDot"></i>
+              <div class="status-copy">
+                <strong id="voiceStatus">未开启</strong>
+                <span id="voiceDetail">点击下方开启后，喊“小科”即可语音对话。</span>
+                <div id="voiceProgressWrap" class="voice-progress" hidden>
+                  <div class="voice-progress-track">
+                    <div id="voiceProgressBar" class="voice-progress-bar"></div>
+                  </div>
+                  <span id="voiceProgressText">0%</span>
                 </div>
-                <span id="voiceProgressText">0%</span>
               </div>
             </div>
+
+            <div class="action-pair">
+              <button class="primary" id="startVoice">开启语音</button>
+              <button class="secondary" id="stopVoice" disabled>停止语音</button>
+            </div>
+            <button class="secondary wide" id="captureVoiceNoise" disabled>采集环境底噪（安静约 3 秒）</button>
+            <p class="muted" id="voiceNoiseStatus" role="status">点击后请保持安静约 3 秒。</p>
+
+            <label class="check-row compact-check">
+              <input type="checkbox" id="quickZenativeEnabled" checked>
+              <span>启用微信 Agent 知识库（关闭则改用百炼直连联网，延迟更低）</span>
+            </label>
           </div>
 
-          <div class="interaction-row">
-            <button class="primary" id="startVoice">开启语音对话</button>
-            <button class="secondary" id="stopVoice" disabled>停止语音对话</button>
-          </div>
-          <button class="secondary wide" id="captureVoiceNoise" disabled>采集环境底噪（约 3 秒）</button>
-          <p class="muted" id="voiceNoiseStatus" role="status">点击后请保持安静约 3 秒。</p>
+          <details class="panel-card drawer-card voice-terminal" id="voiceTerminal">
+            <summary>
+              <span>语音实时终端</span>
+              <span class="drawer-badge">日志</span>
+            </summary>
+            <div class="drawer-body">
+              <label for="voiceLogSource" class="field-label-top">日志来源</label>
+              <select id="voiceLogSource">
+                <option value="dialogue">语音对话与现场问答</option>
+                <option value="calibration">环境底噪采集</option>
+              </select>
+              <pre id="voiceLog" tabindex="0" aria-label="语音实时日志">暂无语音日志</pre>
+              <p class="muted" id="voiceLogStatus"></p>
+            </div>
+          </details>
 
-          <label class="odin-confirm compact-check">
-            <input type="checkbox" id="quickZenativeEnabled" checked>
-            <span>启用微信 Agent（Zenative）知识库查询（关闭后改用百炼直接联网，延迟更低）</span>
-          </label>
+          <details class="panel-card drawer-card voice-config-box" id="voiceConfigPanel">
+            <summary>
+              <span>唤醒词、API 与提示词配置</span>
+              <span id="voiceConfigDirtyBadge" class="config-badge" hidden>未保存</span>
+            </summary>
+            <div class="drawer-body" id="voiceConfigForm">
+              <p class="muted">密钥默认掩码保护；修改后点击底部保存即可写入本机配置。</p>
 
-          <details class="voice-terminal" id="voiceTerminal">
-            <summary>语音实时终端</summary>
-            <label for="voiceLogSource">日志来源</label>
-            <select id="voiceLogSource">
-              <option value="dialogue">语音对话与现场问答</option>
-              <option value="calibration">环境底噪采集</option>
-            </select>
-            <pre id="voiceLog" tabindex="0" aria-label="语音实时日志">暂无语音日志</pre>
-            <p class="muted" id="voiceLogStatus"></p>
+              <details class="config-group">
+                <summary>1. 机器人名称与唤醒词</summary>
+                <label for="vcRobotName">机器人名称</label>
+                <input id="vcRobotName" maxlength="80" placeholder="例如：小科" autocomplete="off">
+                <label for="vcWakeWords">唤醒词列表（换行或逗号分隔）</label>
+                <textarea id="vcWakeWords" class="script-textarea" rows="2" placeholder="小科"></textarea>
+                <details class="inline-details">
+                  <summary>高级：唤醒词拼音音素表</summary>
+                  <textarea id="vcWakePinyin" class="script-textarea mono-textarea" rows="4" placeholder="x iǎo k ē @小科"></textarea>
+                </details>
+              </details>
+
+              <details class="config-group">
+                <summary>2. 阿里云百炼 DashScope API</summary>
+                <label for="vcDashscopeKey">百炼 API Key（DASHSCOPE_API_KEY）</label>
+                <div class="secret-input-row">
+                  <input id="vcDashscopeKey" type="password" placeholder="sk-..." autocomplete="off">
+                  <button type="button" class="small-button secret-toggle" data-toggle-secret="vcDashscopeKey">显示</button>
+                </div>
+                <label for="vcDashscopeWsUrl">Realtime WebSocket 地址</label>
+                <input id="vcDashscopeWsUrl" type="text" placeholder="wss://dashscope.aliyuncs.com/api-ws/v1/realtime" autocomplete="off">
+                <div class="form-row">
+                  <label>Realtime 模型<input id="vcDashscopeModel" type="text" placeholder="qwen3.5-omni-plus-realtime" autocomplete="off"></label>
+                  <label>音色（固定）<input id="vcDashscopeVoice" type="text" value="Ethan" readonly autocomplete="off"></label>
+                </div>
+                <label for="vcDashscopeTtsUrl">TTS 播报地址</label>
+                <input id="vcDashscopeTtsUrl" type="text" placeholder="https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation" autocomplete="off">
+                <label for="vcDashscopeTtsModel">TTS 播报模型</label>
+                <input id="vcDashscopeTtsModel" type="text" placeholder="qwen3-tts-flash" autocomplete="off">
+              </details>
+
+              <details class="config-group">
+                <summary>3. 微信 Agent（Zenative）接口</summary>
+                <label class="check-row">
+                  <input type="checkbox" id="vcZenativeEnabled" checked>
+                  <span>启用微信 Agent 专业问答分流</span>
+                </label>
+                <label for="vcZenativeHost">API Host（不带 /api/v1）</label>
+                <input id="vcZenativeHost" type="text" placeholder="https://syensqo.api.zenative.cn" autocomplete="off">
+                <label for="vcZenativeClientId">Client ID</label>
+                <input id="vcZenativeClientId" type="text" autocomplete="off">
+                <label for="vcZenativeClientSecret">Client Secret</label>
+                <div class="secret-input-row">
+                  <input id="vcZenativeClientSecret" type="password" placeholder="填写 API Client Secret" autocomplete="off">
+                  <button type="button" class="small-button secret-toggle" data-toggle-secret="vcZenativeClientSecret">显示</button>
+                </div>
+                <label for="vcZenativeAgentId">Agent ID</label>
+                <input id="vcZenativeAgentId" type="text" autocomplete="off">
+                <label for="vcZenativeChannelId">Channel Connection ID</label>
+                <input id="vcZenativeChannelId" type="text" autocomplete="off">
+                <label for="vcZenativeEndUserId">End User ID</label>
+                <input id="vcZenativeEndUserId" type="text" autocomplete="off">
+              </details>
+
+              <details class="config-group">
+                <summary>4. 语音对话提示词</summary>
+                <label for="vcExhibitionLeaders">展览来访领导名单</label>
+                <textarea id="vcExhibitionLeaders" class="script-textarea" rows="5" aria-describedby="vcExhibitionLeadersHint"></textarea>
+                <p class="muted" id="vcExhibitionLeadersHint">每行填写一位领导的姓名和职务，用「–」分隔。</p>
+                <label for="vcPromptZenative">主对话系统提示词（启用 Zenative）</label>
+                <textarea id="vcPromptZenative" class="script-textarea" rows="4"></textarea>
+                <label for="vcPromptBasic">纯百炼降级系统提示词</label>
+                <textarea id="vcPromptBasic" class="script-textarea" rows="3"></textarea>
+                <label for="vcToolName">知识库工具名称</label>
+                <input id="vcToolName" type="text" placeholder="ask_syensqo_advisor" autocomplete="off">
+                <label for="vcToolDesc">知识库工具触发说明</label>
+                <textarea id="vcToolDesc" class="script-textarea" rows="3"></textarea>
+                <label for="vcQuestionDesc">知识库入参整理说明</label>
+                <textarea id="vcQuestionDesc" class="script-textarea" rows="2"></textarea>
+                <label for="vcFallbackPrompt">查询失败兜底提示词</label>
+                <textarea id="vcFallbackPrompt" class="script-textarea" rows="2"></textarea>
+                <label for="vcInterruptPrompt">打断后应答提示词</label>
+                <input id="vcInterruptPrompt" type="text" placeholder="你好" autocomplete="off">
+              </details>
+
+              <div class="action-pair config-save-row">
+                <button class="primary" id="saveVoiceConfig">保存配置</button>
+                <button class="secondary" id="resetVoiceConfig">恢复默认</button>
+              </div>
+            </div>
           </details>
         </div>
 
-        <!-- 即时播报 & 导览动作触发 -->
-        <div class="panel-card">
-          <h2>即时语音播报</h2>
-          <label for="speakText" class="field-label-top">输入台词（原地播报，不动机器人）</label>
-          <textarea id="speakText" class="script-textarea" rows="2" maxlength="1000" placeholder="输入想让机器人立即播报的台词，例如：欢迎各位嘉宾莅临参观"></textarea>
-          <button class="secondary wide" id="speakNow">立即播报文字</button>
+        <!-- 子页 4B：动作与播报 -->
+        <div class="subpanel" id="subpanel-interaction-act" hidden>
+          <div class="panel-card">
+            <h2>即时语音播报</h2>
+            <textarea id="speakText" class="script-textarea" rows="2" maxlength="1000" placeholder="输入台词立即原地播报（不移动机器人）…"></textarea>
+            <button class="primary wide" id="speakNow">立即播报</button>
+          </div>
 
-          <div class="section-divider"></div>
-
-          <h2>导览动作触发</h2>
-          <div class="task-status">
-            <i id="gestureDot"></i>
-            <div class="status-copy">
-              <strong id="gestureStatus">待命</strong>
-              <span id="gestureDetail">执行动作时会自动切入站立平衡，结束或停止后自动复位并恢复正常行走。</span>
+          <div class="panel-card">
+            <h2>上肢与灵巧手动作</h2>
+            <div class="task-status">
+              <i id="gestureDot"></i>
+              <div class="status-copy">
+                <strong id="gestureStatus">待命</strong>
+                <span id="gestureDetail">执行动作时自动站立平衡，结束后复位恢复行走。</span>
+              </div>
+            </div>
+            <label for="gestureSelect" class="field-label-top">选择动作</label>
+            <select id="gestureSelect"><option value="wave">迎宾挥手动作</option></select>
+            <div class="action-pair">
+              <button class="primary" id="runGesture">执行动作</button>
+              <button class="secondary" id="stopGesture" disabled>停止复位</button>
+            </div>
+            <div class="action-pair compact-pair">
+              <button class="secondary" id="runUltraman">⚡ 奥特曼光线</button>
+              <button class="secondary" id="runGestureLoop">全套循环演示</button>
             </div>
           </div>
-          <label for="gestureSelect">选择动作</label>
-          <select id="gestureSelect"><option value="wave">迎宾挥手动作</option></select>
-          <div class="interaction-row">
-            <button class="primary" id="runGesture">执行所选动作</button>
-            <button class="secondary" id="stopGesture" disabled>停止并复位</button>
-          </div>
-          <button class="primary wide" id="runUltraman">⚡ 奥特曼光线动作（带音效）</button>
-          <button class="secondary wide" id="runGestureLoop">全套动作语音循环演示</button>
+
+          <details class="panel-card drawer-card" id="lightingCard">
+            <summary>
+              <span>机身指示灯效</span>
+              <span class="drawer-badge">灯控</span>
+            </summary>
+            <div class="drawer-body">
+              <div class="light-mode-row">
+                <button type="button" class="small-button selected" id="lightModeSteady" data-light-mode="steady">常亮</button>
+                <button type="button" class="small-button" id="lightModeBlink" data-light-mode="blink">闪烁</button>
+              </div>
+              <div class="light-swatches" id="lightSwatches">
+                <button type="button" class="swatch-btn" data-rgb="255,128,0"><i class="swatch-orange"></i>橙色</button>
+                <button type="button" class="swatch-btn" data-rgb="0,255,0"><i class="swatch-green"></i>绿色</button>
+                <button type="button" class="swatch-btn" data-rgb="0,0,255"><i class="swatch-blue"></i>蓝色</button>
+                <button type="button" class="swatch-btn" data-rgb="255,0,0"><i class="swatch-red"></i>红色</button>
+                <button type="button" class="swatch-btn" data-rgb="255,255,255"><i class="swatch-white"></i>白色</button>
+              </div>
+              <p class="muted" id="lightStatus">选择灯效与颜色后立即下发。</p>
+            </div>
+          </details>
         </div>
 
-        <!-- 机身指示灯快捷控制 -->
-        <details class="panel-card collapsible-card" id="lightingCard">
-          <summary>机身灯效控制</summary>
-          <div class="light-mode-row">
-            <button type="button" class="small-button selected" id="lightModeSteady" data-light-mode="steady">常亮</button>
-            <button type="button" class="small-button" id="lightModeBlink" data-light-mode="blink">闪烁</button>
+        <!-- 子页 4C：站点脚本编排 -->
+        <div class="subpanel" id="subpanel-interaction-scripts" hidden>
+          <div class="panel-card compact-card">
+            <div class="list-heading">
+              <h2>站点台词与动作编排</h2>
+              <span id="scriptPointCount">0 站</span>
+            </div>
+            <label for="scriptRouteSelect" class="field-label-top">当前编排路线</label>
+            <select id="scriptRouteSelect"><option value="">请先在路线页选择路线</option></select>
+            <p class="muted compact-note" id="scriptRouteHint">点击任意站点展开编辑台词、动作与停留方式。</p>
           </div>
-          <div class="light-swatches" id="lightSwatches">
-            <button type="button" class="swatch-btn" data-rgb="255,128,0"><i class="swatch-orange"></i>橙色</button>
-            <button type="button" class="swatch-btn" data-rgb="0,255,0"><i class="swatch-green"></i>绿色</button>
-            <button type="button" class="swatch-btn" data-rgb="0,0,255"><i class="swatch-blue"></i>蓝色</button>
-            <button type="button" class="swatch-btn" data-rgb="255,0,0"><i class="swatch-red"></i>红色</button>
-            <button type="button" class="swatch-btn" data-rgb="255,255,255"><i class="swatch-white"></i>白色</button>
-          </div>
-          <p class="muted" id="lightStatus">选择灯效与颜色后立即下发。</p>
-        </details>
-
-        <!-- 定点位台词与动作编排 -->
-        <div class="panel-card">
-          <div class="list-heading">
-            <h2>定点位台词与动作编排</h2>
-            <span id="scriptPointCount">0 站</span>
-          </div>
-          <label for="scriptRouteSelect">当前编排路线（与路线页同步）</label>
-          <select id="scriptRouteSelect"><option value="">请先在路线页选择路线</option></select>
-          <p class="muted" id="scriptRouteHint">仅展示当前所选路线的停靠站点，按路线顺序排列；随时可点击“试演本站”验证效果。</p>
           <div id="pointScriptList" class="script-list">
             <p class="empty-copy">当前地图暂无已保存点位，请先在路线页采点。</p>
           </div>
         </div>
-
-        <!-- 高级语音参数与提示词配置（默认折叠，避免现场误触与密钥暴露） -->
-        <details class="panel-card voice-config-box" id="voiceConfigPanel">
-          <summary class="config-panel-summary">
-            <span>高级：唤醒词、API 接口与提示词配置</span>
-            <span id="voiceConfigDirtyBadge" class="config-badge" hidden>有未保存修改</span>
-          </summary>
-          <div id="voiceConfigForm">
-            <p class="muted">密钥默认掩码保护；修改后点击底部保存即可写入本机配置，支持多唤醒词并行唤醒。</p>
-
-            <details class="config-group">
-              <summary>1. 机器人名字与多唤醒词</summary>
-              <label for="vcRobotName">机器人名称</label>
-              <input id="vcRobotName" maxlength="80" placeholder="例如：小科" autocomplete="off">
-              <label for="vcWakeWords">唤醒词列表（支持多个，换行或逗号分隔）</label>
-              <textarea id="vcWakeWords" class="script-textarea" rows="2" placeholder="小科"></textarea>
-              <details class="tolerance">
-                <summary>高级：唤醒词拼音音素表（保存时自动重算）</summary>
-                <textarea id="vcWakePinyin" class="script-textarea mono-textarea" rows="4" placeholder="x iǎo k ē @小科"></textarea>
-              </details>
-            </details>
-
-            <details class="config-group">
-              <summary>2. 阿里云百炼 DashScope API 接口</summary>
-              <label for="vcDashscopeKey">百炼 API Key（DASHSCOPE_API_KEY）</label>
-              <div class="secret-input-row">
-                <input id="vcDashscopeKey" type="password" placeholder="sk-..." autocomplete="off">
-                <button type="button" class="small-button secret-toggle" data-toggle-secret="vcDashscopeKey">显示</button>
-              </div>
-              <label for="vcDashscopeWsUrl">Realtime WebSocket 接口地址</label>
-              <input id="vcDashscopeWsUrl" type="text" placeholder="wss://dashscope.aliyuncs.com/api-ws/v1/realtime" autocomplete="off">
-              <div class="form-row">
-                <label>Realtime 模型<input id="vcDashscopeModel" type="text" placeholder="qwen3.5-omni-plus-realtime" autocomplete="off"></label>
-                <label>语音音色（固定 Ethan）<input id="vcDashscopeVoice" type="text" value="Ethan" readonly autocomplete="off"></label>
-              </div>
-              <label for="vcDashscopeTtsUrl">TTS 播报接口地址</label>
-              <input id="vcDashscopeTtsUrl" type="text" placeholder="https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation" autocomplete="off">
-              <label for="vcDashscopeTtsModel">TTS 播报模型</label>
-              <input id="vcDashscopeTtsModel" type="text" placeholder="qwen3-tts-flash" autocomplete="off">
-            </details>
-
-            <details class="config-group">
-              <summary>3. 微信 Agent（Zenative）专业知识库接口</summary>
-              <label class="odin-confirm">
-                <input type="checkbox" id="vcZenativeEnabled" checked>
-                <span>启用微信 Agent（Zenative）专业问答分流</span>
-              </label>
-              <label for="vcZenativeHost">Zenative API Host（不带 /api/v1）</label>
-              <input id="vcZenativeHost" type="text" placeholder="https://syensqo.api.zenative.cn" autocomplete="off">
-              <label for="vcZenativeClientId">Client ID</label>
-              <input id="vcZenativeClientId" type="text" autocomplete="off">
-              <label for="vcZenativeClientSecret">Client Secret</label>
-              <div class="secret-input-row">
-                <input id="vcZenativeClientSecret" type="password" placeholder="填写 API Client Secret" autocomplete="off">
-                <button type="button" class="small-button secret-toggle" data-toggle-secret="vcZenativeClientSecret">显示</button>
-              </div>
-              <label for="vcZenativeAgentId">Agent ID</label>
-              <input id="vcZenativeAgentId" type="text" autocomplete="off">
-              <label for="vcZenativeChannelId">Channel Connection ID</label>
-              <input id="vcZenativeChannelId" type="text" autocomplete="off">
-              <label for="vcZenativeEndUserId">End User ID</label>
-              <input id="vcZenativeEndUserId" type="text" autocomplete="off">
-            </details>
-
-            <details class="config-group">
-              <summary>4. 全部语音对话提示词</summary>
-              <label for="vcExhibitionLeaders">展览来访领导名单（千问与 Zenative 共用）</label>
-              <textarea id="vcExhibitionLeaders" class="script-textarea" rows="6" aria-describedby="vcExhibitionLeadersHint"></textarea>
-              <p class="muted" id="vcExhibitionLeadersHint">每行填写一位领导的姓名和职务，用「–」分隔。保存后重新开启语音对话即可生效。</p>
-              <label for="vcPromptZenative">主对话系统提示词（启用 Zenative 分流时）</label>
-              <textarea id="vcPromptZenative" class="script-textarea" rows="5"></textarea>
-              <label for="vcPromptBasic">纯百炼降级系统提示词（未启用 Zenative 时）</label>
-              <textarea id="vcPromptBasic" class="script-textarea" rows="3"></textarea>
-              <label for="vcToolName">知识库工具名称（Tool Name）</label>
-              <input id="vcToolName" type="text" placeholder="ask_syensqo_advisor" autocomplete="off">
-              <label for="vcToolDesc">知识库工具触发说明提示词</label>
-              <textarea id="vcToolDesc" class="script-textarea" rows="3"></textarea>
-              <label for="vcQuestionDesc">知识库入参 question 整理提示词</label>
-              <textarea id="vcQuestionDesc" class="script-textarea" rows="2"></textarea>
-              <label for="vcFallbackPrompt">知识库查询失败兜底提示词</label>
-              <textarea id="vcFallbackPrompt" class="script-textarea" rows="2"></textarea>
-              <label for="vcInterruptPrompt">播报被打断后应答提示词</label>
-              <input id="vcInterruptPrompt" type="text" placeholder="你好" autocomplete="off">
-            </details>
-
-            <div class="interaction-row config-save-row">
-              <button class="primary" id="saveVoiceConfig">保存全部语音配置</button>
-              <button class="secondary" id="resetVoiceConfig">恢复默认配置</button>
-            </div>
-          </div>
-        </details>
       </section>
 
+      <!-- 底部全局运行反馈与日志 -->
       <div class="operation-area">
         <div class="notice" id="navigationStatus" hidden></div>
         <div id="jobProgress" class="job-progress" hidden>
@@ -570,8 +638,8 @@
       </div>
     </div>
     <div class="modal-actions-grid">
-      <button class="primary" id="qaModalStartDirect">▶ 开始语音对话（免唤醒）</button>
-      <button class="secondary" id="qaModalStartWake">▶ 开启唤醒词对话</button>
+      <button class="primary" id="qaModalStartDirect">▶ 免唤醒问答</button>
+      <button class="secondary" id="qaModalStartWake">▶ 唤醒词对话</button>
       <button class="secondary modal-action-full" id="qaModalEndAll">继续导览</button>
     </div>
     <div class="section-divider"></div>
@@ -589,22 +657,20 @@
 
   <dialog id="helpDialog">
     <div class="dialog-heading">
-      <h2>在手机上使用</h2>
+      <h2>使用说明与访问地址</h2>
       <button class="quiet" id="closeHelp">关闭</button>
     </div>
     <ol>
-      <li>连接机器人原有的 robot 热点，使用原有热点密码。</li>
-      <li>打开 http://192.168.0.162:8088。</li>
-      <li>结束建图后自动生成二维底图，再切到定位页。</li>
-      <li>定位成功后，在路线页先新建路线，再逐站遥控采点并保存。</li>
+      <li>连接机器人原有的 robot 热点，访问 http://192.168.0.162:8088。</li>
+      <li>在「建图」采集环境并保存，自动生成二维底图。</li>
+      <li>在「定位」选择地图并完成定位，再进入「路线」采点或启动导览。</li>
+      <li>在「互动」控制语音对话、即时播报、动作与各站点讲解脚本。</li>
     </ol>
     <div class="section-divider"></div>
-    <h2>网页访问地址</h2>
-    <p class="muted">原厂页面 http://192.168.0.162 使用默认端口 80。本控制台使用独立端口 8088，不改动原厂页面，也不创建或切换热点。</p>
+    <h2>本机可访问地址</h2>
+    <p class="muted">原厂页面占用 80/8090 端口，本控制台独立使用 8088 端口，互不干扰。</p>
     <div id="networkAddresses"><p class="muted">正在读取本机地址……</p></div>
-    <p class="muted">快捷键（桌面端）：<code>F</code> 适应画面，<code>+</code>/<code>-</code> 缩放，<code>Esc</code> 取消地图选点。</p>
-    <p class="muted">路线页可选择站点或按保存顺序启动实机导航；“开始实机导航”会驱动机器人，“停止实机导航”请求零速退出。没有有效定位时，地图不会显示位置箭头。</p>
-    <p class="muted">地图包包含 map.pcd、map.pgm、map.yaml、map_bundle.json，可附带 points.yaml、routes.yaml。可以直接使用本页导出的 ZIP。</p>
+    <p class="muted">桌面快捷键：<code>F</code> 适应画面，<code>+</code>/<code>-</code> 缩放，<code>Esc</code> 取消地图选点。</p>
   </dialog>
 
   <script src="/app.js" defer></script>

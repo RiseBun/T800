@@ -45,7 +45,17 @@ let lastReceived=0,wasOffline=false;
 function disconnected(){if(online)wasOffline=true;online=false;state=null;$('connection').textContent='连接已断开';$('liveBadge').className='live-badge offline';$('onlineDot').className='';$('updatedAt').textContent='请检查与机器人之间的网络';$('poseText').textContent='连接断开，位置已隐藏';$('topLocPill').hidden=true;$('topVoicePill').hidden=true;for(const id of ['tabDotMapping','tabDotLocalization','tabDotRoutes','tabDotInteraction'])dot(id,'tab-indicator');renderRouteGate();updateButtons();draw();}
 async function poll(){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);try{const response=await fetch('/api/state',{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('状态连接失败');state=await response.json();const recovered=wasOffline&&!online;online=true;wasOffline=false;lastReceived=Date.now();render();if(recovered)toast('已重新连接到机器人');}catch(error){disconnected();}finally{clearTimeout(timer);}}
 setInterval(()=>{if(online&&Date.now()-lastReceived>3500)disconnected();},500);
-function switchTab(name){tab=name;for(const button of document.querySelectorAll('[data-tab]'))button.classList.toggle('active',button.dataset.tab===name);for(const section of document.querySelectorAll('.panel-page'))section.hidden=section.id!=='page-'+name;if(name!=='localization')setPicking(false);}
+const subtabs={routes:'nav',interaction:'voice'};
+function switchSubtab(group,name){
+ subtabs[group]=name;
+ for(const btn of document.querySelectorAll(`[data-subtab-group="${group}"]`))btn.classList.toggle('active',btn.dataset.subtab===name);
+ for(const panel of document.querySelectorAll(`[id^="subpanel-${group}-"]`))panel.hidden=panel.id!==`subpanel-${group}-${name}`;
+ if(group==='interaction'&&name==='voice')refreshVoiceLog();
+}
+for(const btn of document.querySelectorAll('[data-subtab-group]')){
+ btn.addEventListener('click',()=>switchSubtab(btn.dataset.subtabGroup,btn.dataset.subtab));
+}
+function switchTab(name){tab=name;for(const button of document.querySelectorAll('[data-tab]'))button.classList.toggle('active',button.dataset.tab===name);for(const section of document.querySelectorAll('.panel-page'))section.hidden=section.id!=='page-'+name;if(name!=='localization')setPicking(false);if(name==='interaction'&&subtabs.interaction==='voice')refreshVoiceLog();}
 for(const button of document.querySelectorAll('[data-tab]'))button.addEventListener('click',()=>switchTab(button.dataset.tab));
 function runtimeActive(){return Boolean(state?.runtime?.active);}
 function busy(){return pending||Boolean(state?.jobs.some(job=>job.state==='queued'||job.state==='running'));}
@@ -172,8 +182,10 @@ function render(){const map=selected(),active=runtimeActive(),kind=state.runtime
  if(mapping?.state==='RECORDING'&&mapping.storage?.point_limit===null){$('mappingDetail').textContent+=' 地图持续累计，预览最多显示 '+Number(mapping.storage.preview_limit).toLocaleString()+' 点。';if(mapping.storage.pending_frames>5)$('mappingDetail').textContent+=' 点云正在处理中。';}
  $('floorPreviewInfo').textContent=state.scene.mode==='mapping'?(mappingDisplay==='floor'?(state.scene.floor?.reason||'正在估计地面，请让雷达看到地面和墙面'):'点云俯视包含不同高度的回波，不等同于可通行地图'):'采集时在线估计地面和障碍；结束后用完整录包生成最终底图。';
  const resetting=state.jobs.some(job=>job.action==='odin/reset'&&['queued','running'].includes(job.state)),odin=state.odin;
- $('odinHealthStatus').textContent=resetting?'Odin正在重置并检查':odin?.health?.ready?'传感器检查通过':'传感器尚未就绪';
+ $('odinHealthStatus').textContent=resetting?'重置中':odin?.health?.ready?'正常':'待就绪';
+ $('odinHealthStatus').className='drawer-badge '+(resetting?'busy':odin?.health?.ready?'ready':'');
  $('odinResetReason').textContent=resetting?'请保持机器人和头部静止，完成后会显示检查结果。':odin?.reset_reason||odin?.health?.reason||(odin?.health?.ready?'正常建图不必重置，直接开启建图即可。':'等待实时传感器检查；异常时可重置Odin。');
+ if($('sessionCountBadge'))$('sessionCountBadge').textContent=`${(state.sessions||[]).length} 条`;
  $('captureStatus').textContent=state.capture_ready?'可以记录草稿':state.localized?'等待停稳':'等待定位';$('captureDetail').textContent=translate(body?.reason)||(state.localized?'请保持头腰固定，等待采点数据。':'请先在定位页开启自动定位。');dot('captureDot',state.capture_ready?'ready':state.localized?'busy':'');
  if(state.runtime&&!active&&state.runtime.returncode!==0){const mappingFailed=state.runtime.kind==='mapping';$(mappingFailed?'mappingStatus':'localizationStatus').textContent='任务启动或运行失败';$(mappingFailed?'mappingDetail':'localizationDetail').textContent='请展开运行日志，检查传感器与地图状态后重试。';dot(mappingFailed?'mappingDot':'localizationDot','error');}
  $('navigationReason').textContent=state.navigation?.execute&&!state.navigation.active&&['STOPPED','ERROR','ABORTED'].includes(state.navigation.state)?'导览已中止：'+translate(state.navigation.reason)+'。机器人不会自动继续，请确认状态后重新选择站点启动。':state.navigation_reason;
@@ -195,7 +207,8 @@ function render(){const map=selected(),active=runtimeActive(),kind=state.runtime
  const currentJob=state.jobs.findLast?state.jobs.findLast(job=>['queued','running'].includes(job.state)):[...state.jobs].reverse().find(job=>['queued','running'].includes(job.state));$('jobProgress').hidden=!currentJob;$('jobText').textContent=currentJob?.action==='runtime/stop'?(currentJob.message.includes('二维')?currentJob.message:'正在结束任务并保存，请等待……'):currentJob?.action==='map/prepare'?'正在生成二维底图，可能需要数分钟……':currentJob?.message||'正在处理';
  const last=state.jobs[state.jobs.length-1];if(last&&['succeeded','failed'].includes(last.state)&&last.id!==lastToast){lastToast=last.id;
   if(last.state==='succeeded'){
-   if(['route/create','route/resume','route/finish'].includes(last.action)){editingRoute=last.result.name;routeDirty=false;rememberRoute();if(last.action==='route/create')$('routeName').value='';}
+   if(['route/create','route/resume','route/finish'].includes(last.action)){editingRoute=last.result.name;routeDirty=false;rememberRoute();if(last.action==='route/create')$('routeName').value='';switchSubtab('routes',last.action==='route/finish'?'nav':'edit');}
+   if(last.action==='route/simulate'){switchSubtab('routes','sim');}
    if(last.action==='route/capture'){editingRoute=last.result.route.name;routeDirty=false;$('pointName').value='';rememberRoute();}
    if(last.action==='odin/reset')$('odinStationary').checked=false;
    if(['voice/config/save','voice/config/reset'].includes(last.action)){voiceConfigDirty=false;listSignatures.voiceConfig=null;$('voiceConfigDirtyBadge').hidden=true;}
@@ -405,38 +418,54 @@ function renderInteraction(){const inter=state?.interaction||{};const gestures=i
  }
  if(list.contains(document.activeElement))return;
  if(!changed('pointScripts',[state?.selected,route?.name||'',scriptShowAllPoints,items.map(i=>[i.label,i.point.id,i.point.name,i.point.enroute_speech_text||'',i.point.speech_text||'',i.point.gesture||'',Boolean(i.point.qa_enabled),Boolean(i.point.pause_after_speech),i.point.qa_start_prompt||'',i.point.qa_end_prompt||'']),gestures.length]))return;
+ const openScriptIds=new Set([...list.querySelectorAll('details.script-card[open]')].map(n=>Number(n.dataset.pointId)));
  list.replaceChildren();
  if(!items.length){
   const emptyMsg=route?'当前路线尚未采集站点，请在路线页采点后再编排。':routes.length?'请先在上方或“路线”页选择一条路线，即可只编辑该路线的点位动作与讲解词。':'当前地图暂无已保存点位，请先在路线页采点。';
   list.append(el('p','empty-copy',emptyMsg));return;
  }
+ const gNames=Object.fromEntries(gestures.map(g=>[g.id,g.name]));
  for(const {point,label} of items){
-  const card=el('div','script-card');
-  const head=el('div','script-card-head');head.append(el('strong','',(label?`${label} · `:'')+`#${point.id} ${point.name}`),el('span','',`${point.x.toFixed(2)}, ${point.y.toFixed(2)} m`));card.append(head);
-  const enrouteLbl=el('span','muted','前往本站途中播报（边走边说，不影响走路）');enrouteLbl.style.marginTop='2px';card.append(enrouteLbl);
-  const taEnroute=el('textarea','script-textarea');taEnroute.rows=2;taEnroute.maxLength=1000;taEnroute.placeholder='例如：现在我们正在前往下一站，请大家跟我来…（留空则行进中不播报）';taEnroute.value=point.enroute_speech_text||'';card.append(taEnroute);
-  const arriveLbl=el('span','muted','到站后讲解台词与动作（停稳后执行）');arriveLbl.style.marginTop='0';card.append(arriveLbl);
-  const ta=el('textarea','script-textarea');ta.rows=2;ta.maxLength=1000;ta.placeholder='到站讲解台词（留空则仅做动作）';ta.value=point.speech_text||'';card.append(ta);
+  const card=el('details','script-card');
+  card.dataset.pointId=String(point.id);
+  if(openScriptIds.has(point.id))card.open=true;
+  const summary=el('summary','script-card-summary');
+  const meta=el('div','script-card-meta');
+  meta.append(el('strong','',(label?`${label} · `:'')+`#${point.id} ${point.name}`));
+  const tags=el('div','script-card-tags');
+  if(point.speech_text)tags.append(el('span','script-chip accent','有讲解词'));
+  if(point.enroute_speech_text)tags.append(el('span','script-chip','途径播报'));
+  if(point.gesture)tags.append(el('span','script-chip accent',gNames[point.gesture]||point.gesture));
+  tags.append(el('span','script-chip'+(point.qa_enabled?' warn':''),point.qa_enabled?'现场问答':point.pause_after_speech?'暂停等待':'自动继续'));
+  meta.append(tags);
+  summary.append(meta,el('span','muted',`${point.x.toFixed(1)}, ${point.y.toFixed(1)}`));
+  card.append(summary);
+
+  const body=el('div','script-card-body');
+  body.append(el('span','muted','前往本站途中播报（边走边说，不影响走路）'));
+  const taEnroute=el('textarea','script-textarea');taEnroute.rows=2;taEnroute.maxLength=1000;taEnroute.placeholder='留空则行进中不播报…';taEnroute.value=point.enroute_speech_text||'';body.append(taEnroute);
+  body.append(el('span','muted','到站后讲解台词与动作（停稳后执行）'));
+  const ta=el('textarea','script-textarea');ta.rows=2;ta.maxLength=1000;ta.placeholder='到站讲解台词（留空则仅做动作）';ta.value=point.speech_text||'';body.append(ta);
   const sel=el('select','');const noneOpt=el('option','','无配套动作（仅播报台词）');noneOpt.value='';sel.append(noneOpt);
   for(const g of gestures){const opt=el('option','',g.name);opt.value=g.id;sel.append(opt);}
-  sel.value=point.gesture||'';card.append(sel);
+  sel.value=point.gesture||'';body.append(sel);
   const modeLabel=el('label','','讲解结束后的行为');const modeSelect=el('select');
-  for(const [value,label] of [['auto','自动前往下一点'],['pause','暂停等待点击继续（不问答）'],['qa','现场问答，点击继续结束问答']]){const option=el('option','',label);option.value=value;modeSelect.append(option);}
-  modeSelect.value=point.qa_enabled?'qa':point.pause_after_speech?'pause':'auto';card.append(modeLabel,modeSelect);
+  for(const [value,labelText] of [['auto','自动前往下一点'],['pause','暂停等待点击继续（不问答）'],['qa','现场问答，点击继续结束问答']]){const option=el('option','',labelText);option.value=value;modeSelect.append(option);}
+  modeSelect.value=point.qa_enabled?'qa':point.pause_after_speech?'pause':'auto';body.append(modeLabel,modeSelect);
   const qaCheck={get checked(){return modeSelect.value==='qa';}};
   const qaBox=el('div','qa-fields');qaBox.hidden=!qaCheck.checked;
-  const qaStartLbl=el('span','muted','进入问答提示语');qaStartLbl.style.marginTop='0';
+  qaBox.append(el('span','muted','进入问答提示语'));
   const qaStartIn=el('input');qaStartIn.type='text';qaStartIn.maxLength=500;qaStartIn.placeholder='大家有什么问题，可以直接向我提问哦。';qaStartIn.value=point.qa_start_prompt||'大家有什么问题，可以直接向我提问哦。';
-  const qaEndLbl=el('span','muted','点击“结束本轮问答”时的结束提示语');qaEndLbl.style.marginTop='2px';
+  qaBox.append(qaStartIn,el('span','muted','结束问答提示语'));
   const qaEndIn=el('input');qaEndIn.type='text';qaEndIn.maxLength=500;qaEndIn.placeholder='好的，本轮问答结束，请大家继续跟我前往下一站。';qaEndIn.value=point.qa_end_prompt||'好的，本轮问答结束，请大家继续跟我前往下一站。';
-  qaBox.append(qaStartLbl,qaStartIn,qaEndLbl,qaEndIn);card.append(qaBox);
+  qaBox.append(qaEndIn);body.append(qaBox);
   modeSelect.addEventListener('change',()=>{qaBox.hidden=!qaCheck.checked;});
   const btns=el('div','script-card-actions');
   btns.append(
    actionButton('保存配置',()=>send('point/update_script',{id:point.id,enroute_speech_text:taEnroute.value,speech_text:ta.value,gesture:sel.value,qa_enabled:qaCheck.checked,pause_after_speech:modeSelect.value==='pause',qa_start_prompt:qaStartIn.value,qa_end_prompt:qaEndIn.value}),'secondary'),
    actionButton('试演本站',()=>send('point/perform',{id:point.id}),'primary')
   );
-  card.append(btns);list.append(card);
+  body.append(btns);card.append(body);list.append(card);
  }
  renderQaConsoleModal();
 }
@@ -517,7 +546,7 @@ $('captureVoiceNoise').addEventListener('click',()=>{
 
 let voiceLogLoading=false,shownVoiceLogSource='';
 async function refreshVoiceLog(){
- if(tab!=='interaction'||!$('voiceTerminal').open||voiceLogLoading)return;
+ if(tab!=='interaction'||subtabs.interaction!=='voice'||!$('voiceTerminal').open||voiceLogLoading)return;
  const status=$('voiceLogStatus');
  if(!online){status.textContent='连接断开，显示最后一次读取的日志';return;}
  const source=$('voiceLogSource').value;
