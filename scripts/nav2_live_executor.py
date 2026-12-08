@@ -33,7 +33,13 @@ from navigation_feedback import PoseTransformPairs
 from navigation_policy import load_policy
 from navigation_pose_guard import pose_step_fault
 from predictive_turn import PredictiveTurn
-from t800_vel_adapter import adapt_nav2_cmd, build_static_clearance_map, load_nav2_tour_config, smooth_static_path
+from t800_vel_adapter import (
+    PedestrianAvoidanceState,
+    adapt_nav2_cmd,
+    build_static_clearance_map,
+    load_nav2_tour_config,
+    smooth_static_path,
+)
 from embuddy_mapping.cloud_exclusion import FILTERED_TOPIC
 
 
@@ -381,7 +387,7 @@ def main():
     p.add_argument('--goal', nargs=3, type=float, required=True, metavar=('X', 'Y', 'YAW'))
     p.add_argument('--execute', action='store_true')
     p.add_argument('--position-tolerance', type=float, default=0.80)
-    p.add_argument('--heading-tolerance', type=float, default=math.radians(8.0))
+    p.add_argument('--heading-tolerance', type=float, default=math.radians(12.0))
     p.add_argument('--hold-sec', type=float, default=1.5)
     p.add_argument('--seconds', type=float, default=180.0)
     p.add_argument('--output', type=Path, required=True)
@@ -392,7 +398,7 @@ def main():
     p.add_argument('--saved-point', action='store_true')
     p.add_argument('--guided-tour', action='store_true')
     a = p.parse_args()
-    a.heading_tolerance = math.radians(12.0)
+    a.heading_tolerance = max(math.radians(8.0), float(a.heading_tolerance))
 
     root = Path(__file__).resolve().parents[1]
     product = os.environ.get('PRODUCT', 't800pro')
@@ -713,6 +719,7 @@ def main():
     tour_cfg = load_nav2_tour_config(root / 'config/nav2_tour_params.yaml')
     speech_cfg = tour_cfg['speech']
     adapter_cfg = tour_cfg['adapter']
+    avoid_cfg = tour_cfg['avoidance']
     # Build a dilated static-wall mask from map.pgm so frontal crowd detection ignores known
     # static walls/exhibits and speaks immediately only for new/dynamic obstacles (people).
     static_wall_mask = None
@@ -880,12 +887,15 @@ def main():
                     node.destroy_publisher(mode_pub)
                 except Exception:
                     pass
-            # Wait just until DDS publisher clears (typically ~0.2s) and refresh joint reference
+            # Wait until upper-body DDS competitors actually release (up to 3.0s) so next leg never ABORTs
             settle_start = time.monotonic()
-            settle_end = settle_start + 0.8
+            settle_end = settle_start + 3.0
             while time.monotonic() < settle_end and not quit_ev.is_set():
                 pump_nav2()
-                if time.monotonic() - settle_start >= 0.2 and not graph():
+                graph()
+                with mutex:
+                    comps = list((data.get('graph') or {}).get('competitors') or [])
+                if time.monotonic() - settle_start >= 0.25 and not comps:
                     break
             with mutex:
                 s_ref = dict(data)
@@ -893,18 +903,41 @@ def main():
                 reference = {k: list(s_ref[k]['position']) for k in ('joints', 'feedback')}
             history.clear()
 
-        blocked_prompt_text = str(speech_cfg.get('blocked_prompt', '') or '').strip()
-        blocked_after_sec = float(speech_cfg.get('blocked_prompt_after_sec', 3.5))
-        blocked_cooldown_sec = float(speech_cfg.get('blocked_prompt_cooldown_sec', 8.0))
+        def _active_primary_language():
+            try:
+                from voice_config import default_config_path, load_voice_config
+                vcfg = load_voice_config(default_config_path(root))
+                return 'zh' if str(vcfg.get('primary_language') or 'en').strip().lower() == 'zh' else 'en'
+            except Exception:
+                return 'en'
+
+        def _blocked_prompt_for_lang():
+            lang = _active_primary_language()
+            if lang == 'zh':
+                return str(speech_cfg.get('blocked_prompt', '') or '').strip()
+            return str(speech_cfg.get('blocked_prompt_en', '') or speech_cfg.get('blocked_prompt', '') or '').strip()
+
+        blocked_after_sec = float(speech_cfg.get('blocked_prompt_after_sec', 0.65))
+        blocked_cooldown_sec = float(speech_cfg.get('blocked_prompt_cooldown_sec', 15.0))
         tts_voice = str(speech_cfg.get('voice', 'Ethan') or 'Ethan')
         last_blocked_prompt_at = [0.0]
         last_blocked_prompt_pose = [None]
         blocked_prompt_busy = [False]
 
-        DEFAULT_QA_START = 'Do you have any questions? Please ask me directly.'
-        DEFAULT_QA_END = 'Thank you. Please follow me to the next stop.'
+        DEFAULT_QA_START_EN = 'Do you have any questions? Please ask me directly.'
+        DEFAULT_QA_END_EN = 'Thank you. Please follow me to the next stop.'
+        DEFAULT_QA_START_ZH = '大家有什么问题，可以直接向我提问哦。'
+        DEFAULT_QA_END_ZH = '好的，本轮问答结束，请大家继续跟我前往下一站。'
         QA_ACTIVE_FLAG = Path('/tmp/embuddy_qa_active.flag')
         QA_STOP_FLAG = Path('/tmp/embuddy_qa_stop.flag')
+
+        def _qa_prompts_for_point(point):
+            is_zh = _active_primary_language() == 'zh'
+            def_start = DEFAULT_QA_START_ZH if is_zh else DEFAULT_QA_START_EN
+            def_end = DEFAULT_QA_END_ZH if is_zh else DEFAULT_QA_END_EN
+            start_p = str(point.get('qa_start_prompt', '') or '').strip() or def_start
+            end_p = str(point.get('qa_end_prompt', '') or '').strip() or def_end
+            return start_p, end_p
 
         def prewarm_tts_async():
             try:
@@ -915,14 +948,13 @@ def main():
                         if txt and txt not in speeches:
                             speeches.append(txt)
                     if p.get('qa_enabled'):
-                        for txt in (
-                            str(p.get('qa_start_prompt', '') or '').strip() or DEFAULT_QA_START,
-                            str(p.get('qa_end_prompt', '') or '').strip() or DEFAULT_QA_END,
-                        ):
+                        for txt in _qa_prompts_for_point(p):
                             if txt and txt not in speeches:
                                 speeches.append(txt)
-                if blocked_prompt_text:
-                    speeches.append(blocked_prompt_text)
+                for key in ('blocked_prompt', 'blocked_prompt_en'):
+                    bp = str(speech_cfg.get(key, '') or '').strip()
+                    if bp and bp not in speeches:
+                        speeches.append(bp)
                 if not speeches:
                     return
                 import tour_guide_gestures as tgg
@@ -940,10 +972,7 @@ def main():
             if not point.get('qa_enabled'):
                 return
             st_name = point.get('name', str(point.get('id', st_idx)))
-            start_prompt = str(point.get('qa_start_prompt', '') or '').strip() or DEFAULT_QA_START
-            end_prompt = str(point.get('qa_end_prompt', '') or '').strip() or DEFAULT_QA_END
-            if not start_prompt.isascii(): start_prompt = DEFAULT_QA_START
-            if not end_prompt.isascii(): end_prompt = DEFAULT_QA_END
+            start_prompt, end_prompt = _qa_prompts_for_point(point)
 
             with mutex:
                 command.update(at=time.monotonic(), velocity=ZERO, ready=False, replanning=True)
@@ -1059,6 +1088,15 @@ def main():
                     spk.speak(end_prompt)
                 except Exception:
                     pass
+                # Refresh graph & sensors briefly before resuming walking
+                settle_end = time.monotonic() + 1.5
+                while time.monotonic() < settle_end and not quit_ev.is_set():
+                    pump_nav2()
+                    graph()
+                    with mutex:
+                        comps = list((data.get('graph') or {}).get('competitors') or [])
+                    if not comps:
+                        break
                 with mutex:
                     s_ref = dict(data)
                 if 'joints' in s_ref and 'feedback' in s_ref:
@@ -1084,7 +1122,8 @@ def main():
             return t
 
         def maybe_speak_blocked_prompt(blocked_since, cur_pose=None):
-            if not a.execute or not blocked_prompt_text or blocked_prompt_busy[0]:
+            prompt_text = _blocked_prompt_for_lang()
+            if not a.execute or not prompt_text or blocked_prompt_busy[0] or blocked_since is None:
                 return
             now_b = time.monotonic()
             if now_b - blocked_since < blocked_after_sec:
@@ -1092,7 +1131,7 @@ def main():
             if now_b - last_blocked_prompt_at[0] < blocked_cooldown_sec:
                 return
             if cur_pose is not None and last_blocked_prompt_pose[0] is not None:
-                if math.dist(cur_pose[:2], last_blocked_prompt_pose[0]) < 2.0:
+                if math.dist(cur_pose[:2], last_blocked_prompt_pose[0]) < 1.2 and (now_b - last_blocked_prompt_at[0]) < max(blocked_cooldown_sec * 1.5, 22.0):
                     return
             last_blocked_prompt_at[0] = now_b
             if cur_pose is not None:
@@ -1103,7 +1142,7 @@ def main():
                 try:
                     import tour_guide_gestures as tgg
                     spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
-                    spk.speak(blocked_prompt_text)
+                    spk.speak(prompt_text)
                 except Exception:
                     pass
                 finally:
@@ -1231,11 +1270,7 @@ def main():
             rest_at = None
             last_replan_at = 0.0
             rpp_abort_streak = 0
-            blocked_since = None
-            bypass_active_until = 0.0
-            front_block_streak = 0
-            front_clear_streak = 0
-            front_paused = False
+            avoidance = PedestrianAvoidanceState(avoid_cfg)
             fine_trim_done = False
             fine_trim_deadline = 0.0
             enroute_text = str(point.get('enroute_speech_text', '') or '').strip() if (a.execute and not a.skip_script) else ''
@@ -1291,7 +1326,7 @@ def main():
                     linear = angular = 0.0
                 history.append((now, pose, stamp, trans.copy()))
                 pts = transform_points(xyz_view(s['cloud']['message']), trans)
-                publish_nav2_state(pose, linear, angular, pts, mark_frontal_obstacles=(now < bypass_active_until))
+                publish_nav2_state(pose, linear, angular, pts, mark_frontal_obstacles=(now < avoidance.bypass_active_until))
 
                 dist = math.dist(pose[:2], goal[:2])
                 yaw_err = wrap_angle(goal[2] - pose[2])
@@ -1324,10 +1359,12 @@ def main():
                         wz = turn_ctrl.update(now, depart_err, angular, math.radians(18.0))
                         cmd_vel = (0.0, 0.0, wz)
                 elif phase == 'NAV2_FOLLOWING':
-                    # Direct frontal-corridor person reminder (never stops the robot in place!):
-                    # tighter corridor + 4-frame debounce + once per 1.5m location so it doesn't spam.
+                    # Two-stage stability-first pedestrian avoidance:
+                    # Stage 1: confirmed frontal dynamic person -> smooth ZERO stop + polite prompt + pause deadline.
+                    # Stage 2: persistent block (>= bypass_after_sec) -> mark frontal obstacles & replan detour;
+                    #          if corridor is fully packed, stay safely paused and retry without aborting tour.
                     front_hit = False
-                    if len(pts):
+                    if avoidance.enabled and len(pts):
                         n_fl = np.asarray(bundle['floor_normal'])
                         h_fl = pts @ n_fl + bundle['floor_offset']
                         dx_fl = pts[:, 0] - float(pose[0])
@@ -1337,9 +1374,9 @@ def main():
                         lat_fl = -dx_fl * sy_fl + dy_fl * cy_fl
                         cand_mask = (
                             np.isfinite(pts).all(1)
-                            & (h_fl >= 0.55) & (h_fl < 1.9)
-                            & (fwd_fl >= 0.50) & (fwd_fl <= 0.95)
-                            & (np.abs(lat_fl) <= 0.32)
+                            & (h_fl >= float(avoid_cfg['min_height_m'])) & (h_fl < float(avoid_cfg['max_height_m']))
+                            & (fwd_fl >= float(avoid_cfg['front_min_m'])) & (fwd_fl <= float(avoid_cfg['front_max_m']))
+                            & (np.abs(lat_fl) <= float(avoid_cfg['lateral_half_width_m']))
                         )
                         if static_wall_mask is not None and np.any(cand_mask):
                             sel_xy = pts[cand_mask, :2]
@@ -1352,19 +1389,51 @@ def main():
                             front_cnt = int(np.count_nonzero(~is_known_wall))
                         else:
                             front_cnt = int(np.count_nonzero(cand_mask))
-                        front_hit = front_cnt >= 60
-                    if front_hit:
-                        front_block_streak += 1
-                        front_clear_streak = 0
-                        if front_block_streak >= 6:
-                            if blocked_since is None:
-                                blocked_since = now
-                            maybe_speak_blocked_prompt(blocked_since, cur_pose=pose)
-                    else:
-                        front_clear_streak += 1
-                        front_block_streak = 0
-                        if front_clear_streak >= 3:
-                            blocked_since = None
+                        front_hit = front_cnt >= int(avoid_cfg['min_points'])
+
+                    av = avoidance.update(now, front_hit)
+                    if av['clear_costmap_after_bypass']:
+                        with mutex:
+                            command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
+                        nav2.clear_costmaps()
+                        with mutex:
+                            command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
+
+                    if av['paused']:
+                        run_deadline = min(max_deadline, run_deadline + tick_dt)
+                        maybe_speak_blocked_prompt(av['blocked_since'], cur_pose=pose)
+                        write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，已停稳礼让')
+                        if av['trigger_bypass']:
+                            avoidance.activate_bypass(now)
+                            with mutex:
+                                command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
+                            try:
+                                # Feed fresh frontal obstacle clouds briefly so Nav2 costmap marks the person cleanly
+                                for _ in range(4):
+                                    rclpy.spin_once(node, timeout_sec=0.04)
+                                    with mutex:
+                                        s_bp = dict(data)
+                                    p_bp, _, tr_bp, _ = current_body_pose(s_bp)
+                                    pts_bp = transform_points(xyz_view(s_bp['cloud']['message']), tr_bp)
+                                    publish_nav2_state(p_bp, 0.0, 0.0, pts_bp, mark_frontal_obstacles=True)
+                                    if quit_ev.wait(0.06):
+                                        break
+                                if quit_ev.is_set():
+                                    break
+                                detour_path = nav2.plan(pose, goal, allow_shortcut=False)
+                                fixed_path = detour_path
+                                path_xy = [[p.pose.position.x, p.pose.position.y] for p in fixed_path.poses]
+                                with mutex:
+                                    report['planned_path'] = path_xy
+                                nav2.start_follow(fixed_path)
+                                write_progress(st_idx, 'NAV2_FOLLOWING', f'已规划绕行前方行人，继续前往站点「{st_name}」', force=True)
+                            except Exception:
+                                # Corridor completely packed: clear transient ghost cells and keep waiting calmly
+                                nav2.clear_costmaps()
+                                write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」通道暂被行人占满，原地等待让路')
+                            finally:
+                                with mutex:
+                                    command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
 
                     if dist <= a.position_tolerance:
                         with mutex:
@@ -1388,16 +1457,15 @@ def main():
                         cmd_vel = ZERO
                     elif now - nc['at'] <= 0.6:
                         rpp_abort_streak = 0
-                        cmd_vel = adapt_nav2_cmd(nc['vx'], nc['wz'], dist, linear, adapter_cfg=adapter_cfg)
+                        raw_cmd = adapt_nav2_cmd(nc['vx'], nc['wz'], dist, linear, adapter_cfg=adapter_cfg)
+                        cmd_vel = avoidance.filter_velocity(raw_cmd, now)
                         if enroute_text and not enroute_started and cmd_vel[0] > 0.0:
                             enroute_started = True
                             enroute_thread = start_enroute_speech(enroute_text)
                     else:
-                        # RPP stopped publishing (e.g. collision-ahead abort on old fixed_path):
-                        # first try re-attaching once; if rejected again, replan cleanly from current pose!
+                        # RPP stopped publishing (e.g. progress timeout while waiting for a person):
+                        # re-attach cleanly; if still stalled, replan from current pose without aborting tour.
                         cmd_vel = ZERO
-                        if blocked_since is None:
-                            blocked_since = now
                         run_deadline = min(max_deadline, run_deadline + tick_dt)
                         if now - last_replan_at >= 0.8:
                             last_replan_at = now
@@ -1503,7 +1571,10 @@ def main():
                     'path': path_xy[::max(1, len(path_xy) // 100)],
                 }
                 status_pub.publish(String(data=json.dumps(ev)))
-                write_progress(st_idx, phase, f'正在前往站点「{st_name}」')
+                if phase == 'NAV2_FOLLOWING' and avoidance.paused:
+                    write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，已停稳礼让')
+                else:
+                    write_progress(st_idx, phase, f'正在前往站点「{st_name}」')
                 with mutex:
                     if not report['events'] or now - report['events'][-1]['at'] >= 0.20:
                         ev_log = {k: v for k, v in ev.items() if k != 'path'}

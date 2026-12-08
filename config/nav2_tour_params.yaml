@@ -45,10 +45,26 @@ adapter:
   strafe_stop_m: 0.22
   strafe_max_sec: 2.0
 
+avoidance:
+  enabled: true
+  front_min_m: 0.45
+  front_max_m: 1.35
+  lateral_half_width_m: 0.42
+  min_height_m: 0.45
+  max_height_m: 1.90
+  min_points: 45
+  trigger_frames: 3
+  clear_frames: 4
+  bypass_after_sec: 3.0
+  bypass_retry_sec: 3.5
+  bypass_window_sec: 10.0
+  allow_pivot_when_blocked: true
+
 speech:
   voice: Ethan
   cache_dir: /home/ubuntu/embuddy_ws/data/tts_cache
-  blocked_prompt: ""
-  blocked_prompt_after_sec: 0.55
-  blocked_prompt_cooldown_sec: 20.0
+  blocked_prompt: "不好意思，请稍微让一下，谢谢。"
+  blocked_prompt_en: "Excuse me, please make way. Thank you."
+  blocked_prompt_after_sec: 0.65
+  blocked_prompt_cooldown_sec: 15.0
   min_wall_clearance_warn_m: 1.10

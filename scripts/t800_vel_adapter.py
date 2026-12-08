@@ -56,12 +56,28 @@ DEFAULT_CONFIG = {
         'strafe_stop_m': 0.22,
         'strafe_max_sec': 2.0,
     },
+    'avoidance': {
+        'enabled': True,
+        'front_min_m': 0.45,
+        'front_max_m': 1.35,
+        'lateral_half_width_m': 0.42,
+        'min_height_m': 0.45,
+        'max_height_m': 1.90,
+        'min_points': 45,
+        'trigger_frames': 3,
+        'clear_frames': 4,
+        'bypass_after_sec': 3.0,
+        'bypass_retry_sec': 3.5,
+        'bypass_window_sec': 10.0,
+        'allow_pivot_when_blocked': True,
+    },
     'speech': {
         'voice': 'Ethan',
         'cache_dir': '/home/ubuntu/embuddy_ws/data/tts_cache',
         'blocked_prompt': '不好意思，请稍微让一下，谢谢。',
-        'blocked_prompt_after_sec': 0.55,
-        'blocked_prompt_cooldown_sec': 20.0,
+        'blocked_prompt_en': 'Excuse me, please make way. Thank you.',
+        'blocked_prompt_after_sec': 0.65,
+        'blocked_prompt_cooldown_sec': 15.0,
         'min_wall_clearance_warn_m': 1.10,
     },
 }
@@ -257,3 +273,104 @@ def smooth_static_path(points_xy, clearance_map=None, min_clearance_m=0.52, samp
     else:
         out[-1] = dense[-1]
     return out
+
+
+class PedestrianAvoidanceState:
+    """Two-stage stability-first pedestrian avoidance state machine.
+
+    Stage 1 (0 .. bypass_after_sec):
+      - Debounced frontal corridor hit -> immediately pause forward motion (ZERO),
+        extend mission deadline, and request a polite yield prompt.
+      - Once clear for `clear_frames`, resume smoothly without replanning jitter.
+
+    Stage 2 (blocked >= bypass_after_sec):
+      - Request writing dynamic frontal points into Nav2 costmaps and replanning
+        a bypass route via SmacPlanner2D (retries every `bypass_retry_sec` if still
+        blocked, never aborting the guided tour).
+      - During an active bypass window, permits pure in-place rotation (`wz`) so
+        the robot can turn onto the detour path while still blocking forward `vx`
+        until the front safety box clears.
+      - After leaving the bypass window with a clear front corridor, emits a
+        one-shot `clear_costmap_after_bypass` signal to erase ghost obstacle cells.
+    """
+
+    def __init__(self, cfg=None):
+        c = copy.deepcopy(DEFAULT_CONFIG['avoidance'])
+        if isinstance(cfg, dict):
+            c.update({k: v for k, v in cfg.items() if v is not None})
+        self.enabled = bool(c['enabled'])
+        self.trigger_frames = max(1, int(c['trigger_frames']))
+        self.clear_frames = max(1, int(c['clear_frames']))
+        self.bypass_after_sec = max(0.5, float(c['bypass_after_sec']))
+        self.bypass_retry_sec = max(1.0, float(c['bypass_retry_sec']))
+        self.bypass_window_sec = max(2.0, float(c['bypass_window_sec']))
+        self.allow_pivot_when_blocked = bool(c['allow_pivot_when_blocked'])
+        self.reset()
+
+    def reset(self):
+        self.hit_streak = 0
+        self.clear_streak = 0
+        self.paused = False
+        self.blocked_since = None
+        self.bypass_active_until = 0.0
+        self.last_bypass_attempt_at = 0.0
+        self._need_post_bypass_clear = False
+
+    def activate_bypass(self, now):
+        self.bypass_active_until = max(self.bypass_active_until, float(now) + self.bypass_window_sec)
+        self.last_bypass_attempt_at = float(now)
+        self._need_post_bypass_clear = True
+
+    def update(self, now, front_hit):
+        now = float(now)
+        if not self.enabled:
+            return {
+                'paused': False,
+                'blocked_since': None,
+                'trigger_bypass': False,
+                'mark_obstacles': False,
+                'clear_costmap_after_bypass': False,
+            }
+
+        if front_hit:
+            self.hit_streak += 1
+            self.clear_streak = 0
+            if self.hit_streak >= self.trigger_frames:
+                if not self.paused:
+                    self.paused = True
+                    self.blocked_since = now
+        else:
+            self.clear_streak += 1
+            self.hit_streak = 0
+            if self.paused and self.clear_streak >= self.clear_frames:
+                self.paused = False
+                self.blocked_since = None
+
+        trigger_bypass = False
+        if self.paused and self.blocked_since is not None:
+            blocked_dur = now - self.blocked_since
+            if blocked_dur >= self.bypass_after_sec and (now - self.last_bypass_attempt_at) >= self.bypass_retry_sec:
+                trigger_bypass = True
+
+        mark_obstacles = now < self.bypass_active_until
+        clear_after = False
+        if self._need_post_bypass_clear and not self.paused and not mark_obstacles:
+            self._need_post_bypass_clear = False
+            clear_after = True
+
+        return {
+            'paused': self.paused,
+            'blocked_since': self.blocked_since,
+            'trigger_bypass': trigger_bypass,
+            'mark_obstacles': mark_obstacles,
+            'clear_costmap_after_bypass': clear_after,
+        }
+
+    def filter_velocity(self, cmd_vel, now):
+        """Enforce zero forward motion while blocked; optionally allow safe in-place pivot onto detour."""
+        if not self.paused:
+            return cmd_vel
+        vx, vy, wz = float(cmd_vel[0]), float(cmd_vel[1]), float(cmd_vel[2])
+        if self.allow_pivot_when_blocked and float(now) < self.bypass_active_until and abs(wz) > 0.03:
+            return (0.0, 0.0, wz)
+        return ZERO
