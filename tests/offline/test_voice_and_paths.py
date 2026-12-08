@@ -14,6 +14,8 @@ def main():
     assert t800_voice.WORKSPACE_ROOT == root, f"Expected {root}, got {t800_voice.WORKSPACE_ROOT}"
     assert (t800_voice.SCRIPTS_DIR / "voice_config.py").is_file()
     assert (root / "voice" / "run_voice.sh").is_file()
+    assert 400 <= t800_voice.VAD_SILENCE_MS <= 1000
+    assert t800_voice.WEB_SEARCH_MODELS[0] == "qwen-flash"
 
     # Verify voice_config roundtrip without leaking secrets
     with tempfile.TemporaryDirectory() as tmp:

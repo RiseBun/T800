@@ -203,20 +203,27 @@ WAKE_KEYWORD_THRESHOLD = 0.20
 # 播报时提高关键词门槛，降低扬声器回声触发打断的概率。
 BARGE_KEYWORD_THRESHOLD = 0.50
 VAD_THRESHOLD = 0.30
+def _resolve_vad_silence_ms() -> int:
+    try:
+        raw = int(os.environ.get("T800_VAD_SILENCE_MS", "750"))
+    except ValueError:
+        raw = 750
+    return max(400, min(2000, raw))
+VAD_SILENCE_MS = _resolve_vad_silence_ms()
 RECORD_LIMIT = 20
 WAKE_IDLE_LIMIT = 30
-REPLY_LIMIT = 30
+REPLY_LIMIT = 25
 # 一轮对话的绝对上限：服务端一直不收句尾（只发了 speech_started）时，
 # 原来的代码会把 deadline 置成 None，然后无限等下去，表现就是"卡住没反应"。
 TURN_LIMIT = 90
 # 已经收句尾、在等回复时，超过这么久没有任何事件就判定这次回复丢了。
-# 正常流式回复的间隔是几十毫秒，15 秒空档只可能是连接或服务端出了问题。
-EVENT_STALL = 15
+# 正常流式回复的间隔是几十毫秒，10 秒空档只可能是连接或服务端出了问题。
+EVENT_STALL = 10
 # 单次读事件的等待时长。它同时也是上行 send 的阻塞上限，别设太小。
 RECV_POLL = 0.5
 TURN_ACK_WAIT = 2.0
 # 等 input_audio_buffer.cleared / session.updated 的上限。
-HANDSHAKE_TIMEOUT = 10
+HANDSHAKE_TIMEOUT = 8
 ECHO_TAIL_SECONDS = 0.30
 # 被打断后补一句提示语，让用户确认机器人已经停嘴、轮到他说。
 INTERRUPT_PROMPT = "你好"
@@ -1189,6 +1196,7 @@ def run_web_search_tool(question, api_key, sink, watcher=None, interrupted=None,
                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                 )
                 try:
+                    t_search = time.monotonic()
                     with urllib.request.urlopen(req, timeout=WEB_SEARCH_TIMEOUT) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                     choices = data.get("choices") or []
@@ -1196,9 +1204,11 @@ def run_web_search_tool(question, api_key, sink, watcher=None, interrupted=None,
                     if choices and isinstance(choices[0], dict):
                         content = str((choices[0].get("message") or {}).get("content") or "").strip()
                     if content:
+                        print(f"[WEB_SEARCH] model={search_model} elapsed={time.monotonic()-t_search:.3f}s", flush=True)
                         result_box["reply"] = content
                         return
                 except BaseException as err:  # noqa: BLE001
+                    print(f"[WEB_SEARCH] model={search_model} failed ({time.monotonic()-t_search:.3f}s): {type(err).__name__}: {err}", file=sys.stderr, flush=True)
                     last_err = err
                     continue
             if last_err is not None:
@@ -1385,7 +1395,7 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
     instructions += '\nCONVERSATION FLOW (HIGHEST PRIORITY): A local welcome has already greeted the visitor. For every ordinary question, answer it immediately without a greeting or self-introduction. Do not prepend Hi, Hello, I am 小科, I am your tour guide, or a description of your job. Do not repeat your name unless the visitor explicitly asks who you are, asks your name, or asks for a self-introduction. This remains true after reconnecting and when summarizing tool results. When explicitly asked your identity, answer briefly using the name 小科. All other words remain English.'
     session = {
         "modalities": ["text"] if unified_speech_policy() else ["text", "audio"],
-        "turn_detection": {"type": "server_vad", "threshold": VAD_THRESHOLD, "silence_duration_ms": 1300},
+        "turn_detection": {"type": "server_vad", "threshold": VAD_THRESHOLD, "silence_duration_ms": VAD_SILENCE_MS},
         "instructions": instructions,
         "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
         "audio": {"input": {"format": input_format}, "output": output},
@@ -1410,7 +1420,7 @@ def configure(socket, model, *, enable_zenative=False, enable_web_search=False):
         output["voice"] = VOICE_NAME
     send(socket, "session.update", session=session)
     wait_for(socket, "session.updated")
-    print(f"[SPEECH_BACKEND] {'unified_streaming_tts' if unified_speech_policy() else 'direct_omni'} voice=Ethan", flush=True)
+    print(f"[SPEECH_BACKEND] {'unified_streaming_tts' if unified_speech_policy() else 'direct_omni'} voice=Ethan vad_silence_ms={VAD_SILENCE_MS}", flush=True)
 
 
 def amplified_samples(pcm, max_gain):
@@ -1815,6 +1825,8 @@ def listen_and_reply(socket, source, sink, idle_deadline=None, watcher=None, pro
                     except ValueError:
                         raise RuntimeError("千问返回的音频数据无法解析。") from None
                     if audio:
+                        if not reply_audio_started and speech_finished_at is not None:
+                            print(f"[TIMING] direct_omni_first_audio_sec={time.monotonic()-speech_finished_at:.3f}", flush=True)
                         if deadline is not None:
                             deadline = max(deadline, time.monotonic() + 15)
                         enqueue_audio(audio, playback)
@@ -2223,12 +2235,23 @@ def echo_cancel_devices(source, sink, *, barge_aec="webrtc"):
 
 @contextmanager
 def cloud_session(url, model, key, *, enable_zenative=False, enable_web_search=False):
+    import socket as socket_mod
     import websocket
 
     try:
-        socket = websocket.create_connection(url, header=[f"Authorization: Bearer {key}"], timeout=15)
+        t0 = time.monotonic()
+        sockopt = [
+            (socket_mod.SOL_SOCKET, socket_mod.SO_KEEPALIVE, 1),
+            (socket_mod.IPPROTO_TCP, socket_mod.TCP_NODELAY, 1),
+        ]
+        socket = websocket.create_connection(
+            url,
+            header=[f"Authorization: Bearer {key}"],
+            timeout=12,
+            sockopt=sockopt,
+        )
         connected_at = time.monotonic()
-        print(f"[CLOUD] connected monotonic={connected_at:.3f}", flush=True)
+        print(f"[CLOUD] connected in {connected_at - t0:.3f}s monotonic={connected_at:.3f}", flush=True)
         try:
             configure(socket, model, enable_zenative=enable_zenative, enable_web_search=enable_web_search)
             yield socket

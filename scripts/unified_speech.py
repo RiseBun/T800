@@ -93,7 +93,7 @@ class StreamingRenderer:
         if self.first_text_sent is None:self.first_text_sent=time.monotonic()
         send(self.socket,'input_text_buffer.append',text=normalize(text))
         send(self.socket,'input_text_buffer.commit')
-    def finish(self,timeout=30):
+    def finish(self,timeout=12):
         send(self.socket,'session.finish')
         if not self.done.wait(timeout):raise RuntimeError('TTS completion timeout')
         if self.error:raise RuntimeError(self.error)
@@ -171,7 +171,7 @@ class LiveSpeech:
     def feed(self,text):
         try:self.commands.put_nowait(text)
         except queue.Full:raise RuntimeError('Unified speech text backlog; aborting this turn')
-    def finish(self,timeout=35):
+    def finish(self,timeout=15):
         self.feed(None)
         if not self.finished.wait(timeout):raise RuntimeError('Unified speech completion timed out')
         if not self.errors.empty():raise self.errors.get_nowait()
