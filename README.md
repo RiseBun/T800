@@ -31,8 +31,7 @@ T800/
 │   └── mapping.sh / localize.sh / ... # 建图、定位、点云过滤、示教与点动入口
 ├── voice/                             # 语音对话运行时（已统一收编进仓库）
 │   ├── run_voice.sh                   # PulseAudio 增益校准与语音主启动脚本
-│   ├── t800_voice.py                  # 唤醒词监听 + 实时降噪 + 百炼 Realtime / MiniMax 调度
-│   ├── minimax_voice.py               # MiniMax 中国大陆流式对话 + WebSocket TTS 引擎
+│   ├── t800_voice.py                  # 唤醒词监听 + 实时降噪 + 百炼 Realtime + 知识库分流
 │   ├── local_knowledge.py             # 本地 Markdown 知识库检索
 │   ├── zenative_agent.py              # Zenative Agent Invocations API 客户端
 │   ├── audio_enhancement.py           # 16 kHz 实时人声降噪增强
@@ -62,7 +61,7 @@ T800/
 2. **Embuddy 常驻服务（`systemd --user`）**：
    - `embuddy-web.service`：运行 `scripts/web_console.sh`，监听 **`0.0.0.0:8088`**，提供建图、定位、示教、路线模拟、Nav2 实机导览、语音与动作编排、机身灯效控制。
    - `embuddy-cloud-filter.service`：运行 `scripts/cloud_filter.sh`，发布去盲区后的共享点云话题。
-3. **语音对话闭环**：工作台或 Nav2 到站问答环节通过 `scripts/run_voice_ros2.sh` → `scripts/t800_voice_ros2.py` → `voice/run_voice.sh` → `voice/t800_voice.py` 启动语音，支持在控制台实时切换 **阿里云百炼（Direct Omni）** 或 **MiniMax（流式 LLM + WS TTS）** 并监控实时延迟与链路健康。
+3. **语音对话闭环**：工作台或 Nav2 到站问答环节通过 `scripts/run_voice_ros2.sh` → `scripts/t800_voice_ros2.py` → `voice/run_voice.sh` → `voice/t800_voice.py` 启动阿里云百炼 Direct Omni 语音服务，支持一键切换中文 / 英文主语言并实时监控延迟与链路健康。
 
 ---
 

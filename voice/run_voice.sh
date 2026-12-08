@@ -16,9 +16,6 @@ export XDG_RUNTIME_DIR PULSE_SERVER
 if [ -z "${DASHSCOPE_API_KEY:-}" ] && [ -r "$HOME/.dashscope_key" ]; then
   export DASHSCOPE_API_KEY="$(cat "$HOME/.dashscope_key")"
 fi
-if [ -z "${MINIMAX_API_KEY:-}" ] && [ -r "$HOME/.minimax_key" ]; then
-  export MINIMAX_API_KEY="$(cat "$HOME/.minimax_key")"
-fi
 
 # 可选加载 Zenative Agent 环境变量（6 个 ZENATIVE_* 字段，权限建议 600，不入 git）。
 # 若网页控制台已配置，优先使用控制台传入的环境变量；文件不存在时自动降级为纯百炼模式。

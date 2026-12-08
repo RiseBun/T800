@@ -1390,7 +1390,7 @@ def _strip_legacy_english_only_prefix(prompt_text: str) -> str:
 
 
 def build_instructions(*, enable_zenative=False, enable_web_search=False, primary_language=None):
-    """Build full system instructions shared by DashScope Realtime and MiniMax backends."""
+    """Build full system instructions for DashScope Realtime dialogue."""
     lang = (primary_language or PRIMARY_LANGUAGE or "en").strip().lower()
     is_zh = (lang == "zh")
 
@@ -2512,8 +2512,6 @@ def main():
     audio_modes.add_argument("--calibrate-noise", action="store_true", help="采集一次环境底噪，供后续导览问答和语音对话复用")
     parser.add_argument("--no-cloud", action="store_true", help="只测唤醒链路，不连接百炼")
     parser.add_argument("--no-zenative", action="store_true", help="禁用 Zenative Agent 分流，仅使用百炼")
-    parser.add_argument("--provider", choices=("dashscope", "minimax"), default=None,
-                        help="语音对话引擎（dashscope=阿里云百炼，minimax=MiniMax 中国大陆；默认读取控制台配置）")
     parser.add_argument("--direct-qa", action="store_true", help="免唤醒持续问答模式（用于导览点位现场问答）")
     parser.add_argument("--enable-recording", action="store_true", help="开启后台联调录音与降噪保存（默认关闭以降低 CPU/USB 占用）")
     args = parser.parse_args()
@@ -2571,52 +2569,31 @@ def main():
             write_audio(output, audio)
         return
 
-    voice_provider = (
-        args.provider
-        or str((voice_cfg or {}).get("voice_provider") or "").strip().lower()
-        or os.getenv("T800_VOICE_PROVIDER", "").strip().lower()
-        or "dashscope"
-    )
-    if voice_provider not in ("dashscope", "minimax"):
-        voice_provider = "dashscope"
-
-    if voice_provider == "minimax":
-        mm_key = str((voice_cfg or {}).get("minimax_api_key") or os.getenv("MINIMAX_API_KEY") or "").strip()
-        if not mm_key or "\r" in mm_key or "\n" in mm_key:
-            parser.error("当前已选择 MiniMax 语音引擎，但未配置有效的 MiniMax API Key（请在网页控制台配置或设置 MINIMAX_API_KEY）。")
-        url, model = "", ""
-        if args.key_fd is not None:
-            with os.fdopen(args.key_fd, encoding="ascii") as secret:
-                key = secret.readline().strip()
+    if args.shared_endpoint:
+        model = str((voice_cfg or {}).get("dashscope_model") or SHARED_MODEL).strip() or SHARED_MODEL
+        ws_base = str((voice_cfg or {}).get("dashscope_ws_url") or DASHSCOPE_WS_URL).strip() or DASHSCOPE_WS_URL
+        if "model=" in ws_base:
+            url = ws_base
         else:
-            cfg_key = str((voice_cfg or {}).get("dashscope_api_key") or "").strip()
-            key = (cfg_key or os.getenv("DASHSCOPE_API_KEY") or "").strip()
+            sep = "&" if "?" in ws_base else "?"
+            url = f"{ws_base}{sep}model={model}"
     else:
-        if args.shared_endpoint:
-            model = str((voice_cfg or {}).get("dashscope_model") or SHARED_MODEL).strip() or SHARED_MODEL
-            ws_base = str((voice_cfg or {}).get("dashscope_ws_url") or DASHSCOPE_WS_URL).strip() or DASHSCOPE_WS_URL
-            if "model=" in ws_base:
-                url = ws_base
-            else:
-                sep = "&" if "?" in ws_base else "?"
-                url = f"{ws_base}{sep}model={model}"
-        else:
-            workspace_id = (args.workspace_id or input("百炼业务空间 ID（北京地域）：")).strip()
-            if not re.fullmatch(r"[a-zA-Z0-9-]+", workspace_id):
-                parser.error("请用 --workspace-id 填写北京地域百炼业务空间 ID。")
-            host, model = f"{workspace_id}.cn-beijing.maas.aliyuncs.com", MODEL
-            url = f"wss://{host}/api-ws/v1/realtime?model={model}"
+        workspace_id = (args.workspace_id or input("百炼业务空间 ID（北京地域）：")).strip()
+        if not re.fullmatch(r"[a-zA-Z0-9-]+", workspace_id):
+            parser.error("请用 --workspace-id 填写北京地域百炼业务空间 ID。")
+        host, model = f"{workspace_id}.cn-beijing.maas.aliyuncs.com", MODEL
+        url = f"wss://{host}/api-ws/v1/realtime?model={model}"
 
-        if args.key_fd is not None:
-            with os.fdopen(args.key_fd, encoding="ascii") as secret:
-                key = secret.readline().strip()
-        else:
-            cfg_key = str((voice_cfg or {}).get("dashscope_api_key") or "").strip()
-            key = (cfg_key or os.getenv("DASHSCOPE_API_KEY") or "").strip()
-            if not key:
-                key = getpass.getpass("百炼测试 API Key（输入不显示） ").strip()
-        if not key or "\r" in key or "\n" in key:
-            parser.error("请提供有效的百炼 API Key（可在网页控制台配置或设置 DASHSCOPE_API_KEY）。")
+    if args.key_fd is not None:
+        with os.fdopen(args.key_fd, encoding="ascii") as secret:
+            key = secret.readline().strip()
+    else:
+        cfg_key = str((voice_cfg or {}).get("dashscope_api_key") or "").strip()
+        key = (cfg_key or os.getenv("DASHSCOPE_API_KEY") or "").strip()
+        if not key:
+            key = getpass.getpass("百炼测试 API Key（输入不显示） ").strip()
+    if not key or "\r" in key or "\n" in key:
+        parser.error("请提供有效的百炼 API Key（可在网页控制台配置或设置 DASHSCOPE_API_KEY）。")
 
     zenative_agent = None
     env_zen_flag = os.getenv("ZENATIVE_ENABLED", "").strip().lower()
@@ -2645,33 +2622,12 @@ def main():
             print("Zenative Agent 已启用（专业问题自动分流）。", flush=True)
         else:
             missing = ", ".join(ZenativeAgent.missing_env(zen_env))
-            print(f"（未配置 Zenative 环境变量：{missing}；仅使用主对话引擎）", flush=True)
+            print(f"（未配置 Zenative 环境变量：{missing}；仅使用百炼模式）", flush=True)
     else:
-        route_desc = "MiniMax 直接对话模式" if voice_provider == "minimax" else "百炼联网搜索模式"
-        print(f"（微信 Agent / Zenative 分流已关闭，已启用{route_desc}）", flush=True)
+        print("（微信 Agent / Zenative 分流已关闭，已启用百炼联网搜索模式）", flush=True)
 
     with single_voice_instance():
-        if key:
-            Thread(target=prepare_turn_ack_audio, args=(key,), daemon=True).start()
-        if voice_provider == "minimax":
-            import minimax_voice
-            tv_mod = sys.modules[__name__]
-            if args.direct_qa:
-                minimax_voice.run_direct_qa_dialogue(
-                    tv_mod, voice_cfg or {}, key, args.source, args.sink, args.record_dir,
-                    barge_aec=None, interrupt_prompt="", zenative_agent=zenative_agent,
-                    enable_recording=args.enable_recording,
-                )
-                return
-            if args.wake_model_dir:
-                minimax_voice.run_wake_dialogue(
-                    tv_mod, args.wake_model_dir, voice_cfg or {}, key, args.source, args.sink, args.record_dir,
-                    barge_aec=barge_aec, interrupt_prompt=interrupt_prompt,
-                    zenative_agent=zenative_agent, enable_recording=args.enable_recording,
-                )
-                return
-            parser.error("MiniMax 语音模式需要通过唤醒（--wake-model-dir）或免唤醒（--direct-qa）运行。")
-
+        Thread(target=prepare_turn_ack_audio, args=(key,), daemon=True).start()
         if args.direct_qa:
             direct_qa_dialogue(url, model, key, args.source, args.sink, args.record_dir,
                                barge_aec=None, interrupt_prompt="", zenative_agent=zenative_agent,

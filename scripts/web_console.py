@@ -107,8 +107,7 @@ class InteractionManager:
             port=443
             try:
                 cfg=load_voice_config(self.voice_config_path)
-                provider=str(cfg.get('voice_provider') or 'dashscope').strip().lower()
-                raw_url=str(cfg.get('minimax_api_host') or 'https://api.minimaxi.com') if provider=='minimax' else str(cfg.get('dashscope_ws_url') or '')
+                raw_url=str(cfg.get('dashscope_ws_url') or '')
                 parsed=urlsplit(raw_url if '://' in raw_url else f'https://{raw_url}')
                 if parsed.hostname:
                     host=parsed.hostname
@@ -165,19 +164,14 @@ class InteractionManager:
                 self.stop_voice()
                 self.start_voice(mode=prev_mode)
                 restarted=True
-        prov_label='MiniMax' if cfg.get('voice_provider')=='minimax' else '阿里云百炼'
         lang_label='中文' if cfg.get('primary_language')=='zh' else 'English'
         if restarted:
-            if isinstance(payload,dict) and 'primary_language' in payload and 'voice_provider' not in payload and 'zenative_enabled' not in payload:
+            if isinstance(payload,dict) and 'primary_language' in payload and 'zenative_enabled' not in payload:
                 return {'config':cfg,'message':f'已切换主语言为「{lang_label}」，语音对话已自动重启生效'}
-            if isinstance(payload,dict) and 'voice_provider' in payload and 'zenative_enabled' not in payload:
-                return {'config':cfg,'message':f'已切换为「{prov_label}」，语音对话已自动重启生效'}
-            mode='微信 Agent 知识库' if cfg.get('zenative_enabled') else (f'{prov_label}直接对话' if cfg.get('voice_provider')=='minimax' else '百炼直接联网查询')
+            mode='微信 Agent 知识库' if cfg.get('zenative_enabled') else '百炼直接联网查询'
             return {'config':cfg,'message':f'已切换为「{mode}」，语音对话已自动重启生效'}
         if isinstance(payload,dict) and 'primary_language' in payload and len(payload)<=2:
             return {'config':cfg,'message':f'已切换默认主语言为「{lang_label}」'}
-        if isinstance(payload,dict) and 'voice_provider' in payload and len(payload)<=2:
-            return {'config':cfg,'message':f'已切换默认语音引擎为「{prov_label}」'}
         suffix='（语音对话正在运行，请停止后重新开启使其生效）' if active else ''
         return {'config':cfg,'message':'语音配置与提示词已保存'+suffix}
 
@@ -388,8 +382,8 @@ class InteractionManager:
         last_standby=-1;last_wake=-1;last_listen=-1;last_query=-1
         for idx,ln in enumerate(lines):
             if '待唤醒：' in ln or '回到待唤醒' in ln or '请重新唤醒' in ln:last_standby=idx
-            if '已唤醒「' in ln or '正在连接百炼' in ln or '正在连接 MiniMax' in ln:last_wake=idx
-            if '可以连续提问' in ln or '正在上传，请说话' in ln or '正在聆听，请说话' in ln:last_listen=idx
+            if '已唤醒「' in ln or '正在连接百炼' in ln:last_wake=idx
+            if '可以连续提问' in ln or '正在上传，请说话' in ln:last_listen=idx
             if '分流至 Zenative' in ln:last_query=idx
         latest_live=max(last_standby,last_wake,last_listen,last_query)
         if latest_live>=0:
@@ -445,13 +439,13 @@ class InteractionManager:
                 if m.group(1):cloud_connect_sec=round(float(m.group(1)),3)
             elif '[CLOUD] closing' in ln:
                 if running:cloud_state='standby'
-            elif '[CLOUD_RECONNECT]' in ln or '正在重新连接百炼' in ln or '正在重新连接 MiniMax' in ln:
+            elif '[CLOUD_RECONNECT]' in ln or '正在重新连接百炼' in ln:
                 reconnect_count+=1
                 if running:cloud_state='reconnecting'
                 if '[CLOUD_RECONNECT]' in ln:
                     rm=re.search(r'reason=(.+)$',ln)
                     if rm:last_error=rm.group(1).strip()[:120]
-            m=re.search(r'\[TIMING\]\s+(?:direct_omni|unified|minimax)_first_audio_sec=([0-9.]+)',ln)
+            m=re.search(r'\[TIMING\]\s+(?:direct_omni|unified)_first_audio_sec=([0-9.]+)',ln)
             if m:
                 first_audio_samples.append(float(m.group(1)))
             m=re.search(r'\[TURN_DONE\]\s+elapsed_sec=([0-9.]+)',ln)
@@ -475,18 +469,13 @@ class InteractionManager:
             elif '待唤醒：' in ln or '回到待唤醒' in ln:
                 if running:cloud_state='standby'
 
-        provider=str(cfg.get('voice_provider') or 'dashscope').strip().lower()
-        provider_label='MiniMax' if provider=='minimax' else '阿里云百炼'
-        # Fallback: infer backend from provider / unified_speech_policy.json if not yet logged
+        # Fallback: infer backend from unified_speech_policy.json if not yet logged
         if backend is None:
-            if provider=='minimax':
-                backend='minimax_stream'
-            else:
-                try:
-                    usp=json.loads((self.root/'data/web_console/unified_speech_policy.json').read_text(encoding='utf-8'))
-                    backend='unified_streaming_tts' if usp.get('enabled') is True else 'direct_omni'
-                except (OSError,ValueError):
-                    backend='direct_omni'
+            try:
+                usp=json.loads((self.root/'data/web_console/unified_speech_policy.json').read_text(encoding='utf-8'))
+                backend='unified_streaming_tts' if usp.get('enabled') is True else 'direct_omni'
+            except (OSError,ValueError):
+                backend='direct_omni'
         if vad_silence_ms is None:
             try:vad_silence_ms=int(os.environ.get('T800_VAD_SILENCE_MS','750'))
             except ValueError:vad_silence_ms=750
@@ -517,14 +506,12 @@ class InteractionManager:
             'health_label':health_label,
             'running':running,
             'mode':'qa' if (qa_flag or self.voice_mode=='qa') else ('wake' if v_active else 'idle'),
-            'provider':provider,
-            'provider_label':provider_label,
             'primary_language':primary_lang,
             'primary_language_label':'中文' if primary_lang=='zh' else 'English',
             'backend':backend,
             'vad_silence_ms':vad_silence_ms,
             'rnnoise_active':rnnoise_active,
-            'knowledge_route':'微信 Agent' if cfg.get('zenative_enabled') else ('MiniMax 直连' if provider=='minimax' else '百炼联网'),
+            'knowledge_route':'微信 Agent' if cfg.get('zenative_enabled') else '百炼联网',
             'cloud_state':cloud_state,
             'cloud_connect_sec':cloud_connect_sec,
             'last_first_audio_sec':last_fa,
