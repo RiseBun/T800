@@ -297,10 +297,155 @@ class VoiceSpeaker:
             return None
         return self._synthesize_to_file(text.strip())
 
-    def play_wav(self, wav_path: Optional[Path], cancel_event: Optional[threading.Event] = None) -> None:
+    def _play_wav_pausable(
+        self,
+        wav_path: Path,
+        cancel_event: Optional[threading.Event],
+        pause_event: threading.Event,
+    ) -> None:
+        """支持中途即时暂停（释放播放锁让路给「请让一下」）并在恢复后从断点续播的 WAV 播放。"""
+        with wave.open(str(wav_path), "rb") as wf:
+            nch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            pcm = wf.readframes(wf.getnframes())
+        if sw != 2 or not pcm:
+            self.play_wav(wav_path, cancel_event=cancel_event, pause_event=None)
+            return
+
+        frame_bytes = max(2, nch * sw)
+        bytes_per_sec = max(frame_bytes, sr * frame_bytes)
+        chunk_bytes = max(frame_bytes, (bytes_per_sec // 12 // frame_bytes) * frame_bytes)  # ~83ms
+        rewind_bytes = (int(bytes_per_sec * 0.30) // frame_bytes) * frame_bytes
+        pos = 0
+        total = len(pcm)
+
+        while pos < total:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            if pause_event.is_set():
+                time.sleep(0.05)
+                continue
+
+            with _PLAY_LOCK:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                if pause_event.is_set():
+                    continue
+                try:
+                    SPEAKING_LOCK_FILE.write_text(str(os.getpid()), encoding="utf-8")
+                except OSError:
+                    pass
+                proc = None
+                paused_midway = False
+                try:
+                    proc = subprocess.Popen(
+                        [
+                            "pacat",
+                            "--playback",
+                            "--raw",
+                            "--format=s16le",
+                            f"--rate={sr}",
+                            f"--channels={nch}",
+                            "--volume=65536",
+                        ],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        bufsize=0,
+                    )
+                    seg_start_pos = pos
+                    seg_started_at = time.monotonic()
+                    while pos < total:
+                        if cancel_event is not None and cancel_event.is_set():
+                            proc.kill()
+                            proc.wait(timeout=1.0)
+                            return
+                        if pause_event.is_set():
+                            paused_midway = True
+                            proc.kill()
+                            try:
+                                proc.wait(timeout=1.0)
+                            except subprocess.TimeoutExpired:
+                                pass
+                            # 按真实已播放时间回算断点并轻回退 0.30s，续播不吞字
+                            played_sec = max(0.0, time.monotonic() - seg_started_at)
+                            played_bytes = (int(played_sec * bytes_per_sec) // frame_bytes) * frame_bytes
+                            pos = max(0, min(pos, seg_start_pos + played_bytes) - rewind_bytes)
+                            break
+                        end = min(total, pos + chunk_bytes)
+                        try:
+                            proc.stdin.write(pcm[pos:end])
+                        except BrokenPipeError:
+                            break
+                        pos = end
+                        # 保持 1x 实时节流（仅预留 ~0.18s 缓冲），确保暂停即时响应且断点精确
+                        target_t = seg_started_at + (pos - seg_start_pos) / float(bytes_per_sec) - 0.18
+                        while time.monotonic() < target_t:
+                            if cancel_event is not None and cancel_event.is_set():
+                                proc.kill()
+                                proc.wait(timeout=1.0)
+                                return
+                            if pause_event.is_set():
+                                paused_midway = True
+                                proc.kill()
+                                try:
+                                    proc.wait(timeout=1.0)
+                                except subprocess.TimeoutExpired:
+                                    pass
+                                played_sec = max(0.0, time.monotonic() - seg_started_at)
+                                played_bytes = (int(played_sec * bytes_per_sec) // frame_bytes) * frame_bytes
+                                pos = max(0, min(pos, seg_start_pos + played_bytes) - rewind_bytes)
+                                break
+                            time.sleep(0.025)
+                        if paused_midway:
+                            break
+
+                    if not paused_midway and proc.poll() is None:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                        while proc.poll() is None:
+                            if cancel_event is not None and cancel_event.is_set():
+                                proc.kill()
+                                proc.wait(timeout=1.0)
+                                return
+                            if pause_event.is_set():
+                                paused_midway = True
+                                proc.kill()
+                                try:
+                                    proc.wait(timeout=1.0)
+                                except subprocess.TimeoutExpired:
+                                    pass
+                                played_sec = max(0.0, time.monotonic() - seg_started_at)
+                                played_bytes = (int(played_sec * bytes_per_sec) // frame_bytes) * frame_bytes
+                                pos = max(0, min(total, seg_start_pos + played_bytes) - rewind_bytes)
+                                break
+                            time.sleep(0.03)
+                finally:
+                    if proc is not None and proc.poll() is None:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                    try:
+                        SPEAKING_LOCK_FILE.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+    def play_wav(
+        self,
+        wav_path: Optional[Path],
+        cancel_event: Optional[threading.Event] = None,
+        pause_event: Optional[threading.Event] = None,
+    ) -> None:
         if wav_path is None or not wav_path.is_file():
             return
         if cancel_event is not None and cancel_event.is_set():
+            return
+        if pause_event is not None:
+            self._play_wav_pausable(wav_path, cancel_event=cancel_event, pause_event=pause_event)
             return
         with _PLAY_LOCK:
             if cancel_event is not None and cancel_event.is_set():
@@ -337,12 +482,17 @@ class VoiceSpeaker:
                 except OSError:
                     pass
 
-    def speak(self, text: str, cancel_event: Optional[threading.Event] = None) -> None:
+    def speak(
+        self,
+        text: str,
+        cancel_event: Optional[threading.Event] = None,
+        pause_event: Optional[threading.Event] = None,
+    ) -> None:
         print(f"[语音播报] {text}", flush=True)
         if not self.enabled or (cancel_event is not None and cancel_event.is_set()):
             return
         wav_path = self._synthesize_to_file(text)
-        self.play_wav(wav_path, cancel_event=cancel_event)
+        self.play_wav(wav_path, cancel_event=cancel_event, pause_event=pause_event)
 
 
 class TourGestureController(Node):

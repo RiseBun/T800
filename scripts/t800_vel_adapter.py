@@ -66,7 +66,7 @@ DEFAULT_CONFIG = {
         'min_points': 45,
         'trigger_frames': 3,
         'clear_frames': 4,
-        'bypass_after_sec': 7.0,
+        'bypass_after_sec': 5.0,
         'bypass_retry_sec': 4.0,
         'bypass_window_sec': 10.0,
         'allow_pivot_when_blocked': True,

@@ -934,6 +934,7 @@ def main():
         last_blocked_prompt_pose = [None]
         blocked_prompt_busy = [False]
         enroute_prompt_busy = [False]
+        enroute_pause_ev = threading.Event()
 
         DEFAULT_QA_START_EN = 'Do you have any questions? Please ask me directly.'
         DEFAULT_QA_END_EN = 'Thank you. Please follow me to the next stop.'
@@ -1123,18 +1124,19 @@ def main():
                 history.clear()
 
         def start_enroute_speech(text):
-            """Non-blocking TTS playback while walking (never touches motion_state or joints; cancels on stop)."""
+            """Non-blocking TTS playback while walking (pauses immediately for pedestrian yield and resumes when walking again)."""
             cleaned = str(text or '').strip()
             if not a.execute or not cleaned:
                 return None
 
+            enroute_pause_ev.clear()
             enroute_prompt_busy[0] = True
 
             def _worker():
                 try:
                     import tour_guide_gestures as tgg
                     spk = tgg.VoiceSpeaker(voice=tts_voice, enabled=True)
-                    spk.speak(cleaned, cancel_event=quit_ev)
+                    spk.speak(cleaned, cancel_event=quit_ev, pause_event=enroute_pause_ev)
                 except Exception:
                     pass
                 finally:
@@ -1146,7 +1148,7 @@ def main():
 
         def maybe_speak_blocked_prompt(blocked_since, cur_pose=None):
             prompt_text = _blocked_prompt_for_lang()
-            if not a.execute or not prompt_text or blocked_prompt_busy[0] or enroute_prompt_busy[0] or blocked_since is None:
+            if not a.execute or not prompt_text or blocked_prompt_busy[0] or (enroute_prompt_busy[0] and not enroute_pause_ev.is_set()) or blocked_since is None:
                 return
             now_b = time.monotonic()
             if now_b - blocked_since < blocked_after_sec:
@@ -1179,6 +1181,7 @@ def main():
             last_try = 0.0
             blocked_since = None
             fail_streak = 0
+            enroute_pause_ev.clear()
             with mutex:
                 command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
             while not quit_ev.is_set() and time.monotonic() < deadline_t:
@@ -1421,6 +1424,8 @@ def main():
                             command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
 
                     if av['paused']:
+                        if not enroute_pause_ev.is_set():
+                            enroute_pause_ev.set()
                         run_deadline = min(max_deadline, run_deadline + tick_dt)
                         maybe_speak_blocked_prompt(av['blocked_since'], cur_pose=pose)
                         write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」前方有行人，已停稳礼让')
@@ -1455,8 +1460,11 @@ def main():
                             finally:
                                 with mutex:
                                     command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=False)
+                    elif enroute_pause_ev.is_set():
+                        enroute_pause_ev.clear()
 
                     if dist <= a.position_tolerance:
+                        enroute_pause_ev.clear()
                         with mutex:
                             command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
                         nav2.cancel_follow()
@@ -1613,6 +1621,7 @@ def main():
                         ev_log = {k: v for k, v in ev.items() if k != 'path'}
                         report['events'].append(ev_log)
 
+            enroute_pause_ev.clear()
             with mutex:
                 command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
             nav2.cancel_follow()
