@@ -2353,10 +2353,13 @@ def wake_dialogue(model_dir, url, model, key, source, sink, record_dir, allow_cl
                                 print(f"本轮失败：{error}；丢弃本轮及旧会话，恢复后请重说。", flush=True)
                                 raise
                             turn_failures = 0
+                            if speech_finished_at is not None:
+                                print(f"[TURN_DONE] elapsed_sec={time.monotonic()-speech_finished_at:.3f}", flush=True)
                             # No silence timeout returns the session to wake-word mode.
                             idle_deadline = None
                 except (OSError, RuntimeError) as error:
                     reconnects += 1
+                    print(f"[CLOUD_RECONNECT] count={reconnects} reason={type(error).__name__}: {error}", flush=True)
                     print(f"{error} 正在重新连接百炼…", flush=True)
                     time.sleep(min(8.0, 2.0 ** min(reconnects - 1, 3)))
 
@@ -2433,9 +2436,11 @@ def direct_qa_dialogue(url, model, key, source, sink, record_dir, *,
                             # 长静默后主动刷新连接，保持随时可问
                             capture.mute()
                             break
+                        print(f"[TURN_DONE] elapsed_sec={time.monotonic()-speech_finished_at:.3f}", flush=True)
             except (OSError, RuntimeError) as error:
                 capture.mute()
                 reconnects += 1
+                print(f"[CLOUD_RECONNECT] count={reconnects} reason={type(error).__name__}: {error}", flush=True)
                 print(f"{error} 正在重新连接百炼…", flush=True)
                 time.sleep(min(8.0, 2.0 ** min(reconnects - 1, 3)))
 

@@ -427,6 +427,51 @@
             </label>
           </div>
 
+          <div class="panel-card voice-health-card" id="voiceHealthCard">
+            <div class="list-heading">
+              <h2>语音实时监控</h2>
+              <span class="drawer-badge" id="vmHealthBadge">未运行</span>
+            </div>
+            <p class="muted vm-profile" id="vmProfileLine">Direct Omni · VAD 750ms · 百炼联网</p>
+            <div class="vm-grid">
+              <div class="vm-tile">
+                <span>首音延迟</span>
+                <strong id="vmFirstAudio">—</strong>
+                <em id="vmAvgAudio">等待对话</em>
+              </div>
+              <div class="vm-tile">
+                <span>云端网络 RTT</span>
+                <strong id="vmNetRtt">—</strong>
+                <em id="vmCloudState">待检测</em>
+              </div>
+              <div class="vm-tile">
+                <span>Wi-Fi 信号</span>
+                <strong id="vmWifi">—</strong>
+                <em id="vmWifiDbm">—</em>
+              </div>
+              <div class="vm-tile">
+                <span>联网查询</span>
+                <strong id="vmSearch">—</strong>
+                <em id="vmSearchModel">未触发</em>
+              </div>
+              <div class="vm-tile">
+                <span>对话 / 异常</span>
+                <strong id="vmTurns">0 轮</strong>
+                <em id="vmErrors">0 异常 · 0 重连</em>
+              </div>
+              <div class="vm-tile">
+                <span>运行时长</span>
+                <strong id="vmUptime">—</strong>
+                <em id="vmMode">待机</em>
+              </div>
+            </div>
+            <div class="vm-echo" id="vmEchoBox" hidden>
+              <div class="vm-echo-row"><span>用户</span><p id="vmLastUser"></p></div>
+              <div class="vm-echo-row"><span>回复</span><p id="vmLastReply"></p></div>
+            </div>
+            <div class="notice vm-error" id="vmLastError" hidden></div>
+          </div>
+
           <details class="panel-card drawer-card voice-terminal" id="voiceTerminal">
             <summary>
               <span>语音实时终端</span>

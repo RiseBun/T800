@@ -2,7 +2,7 @@
 from tour_finish import TourFinish
 from station_wait import current as station_wait_current, request_continue
 from voice_thinking import LABEL as THINKING_LABEL, allowed_context as thinking_allowed_context, release_turn as release_qa_gesture
-import argparse,copy,hashlib,io,json,math,mimetypes,os,queue,secrets,signal,socket,subprocess,threading,time,uuid,zipfile
+import argparse,copy,hashlib,io,json,math,mimetypes,os,queue,re,secrets,signal,socket,subprocess,threading,time,uuid,zipfile
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX local testing
@@ -94,6 +94,57 @@ class InteractionManager:
         self.noise_capture_proc=None
         self.noise_capture_log=self.log_dir/'voice_calibration.log'
         self.gesture_proc=None;self.gesture_info=None;self.gesture_log=self.log_dir/'gesture_run.log'
+        self._net_stop=threading.Event()
+        self._net_probe={'ok':None,'rtt_ms':None,'host':'dashscope.aliyuncs.com','checked_at':0.0,'error':''}
+        self._net_thread=threading.Thread(target=self._net_probe_loop,daemon=True)
+        self._net_thread.start()
+
+    def _net_probe_loop(self):
+        # Lightweight TCP RTT probe to the configured voice cloud host; never blocks HTTP handlers.
+        while not self._net_stop.is_set():
+            host='dashscope.aliyuncs.com'
+            port=443
+            try:
+                cfg=load_voice_config(self.voice_config_path)
+                parsed=urlsplit(str(cfg.get('dashscope_ws_url') or ''))
+                if parsed.hostname:
+                    host=parsed.hostname
+                    port=parsed.port or (443 if parsed.scheme in ('wss','https') else 80)
+            except Exception:
+                pass
+            t0=time.monotonic()
+            try:
+                with socket.create_connection((host,port),timeout=3.0):
+                    rtt_ms=int(round((time.monotonic()-t0)*1000))
+                with self.lock:
+                    self._net_probe={'ok':True,'rtt_ms':rtt_ms,'host':host,'checked_at':time.time(),'error':''}
+            except OSError as exc:
+                with self.lock:
+                    self._net_probe={'ok':False,'rtt_ms':None,'host':host,'checked_at':time.time(),'error':type(exc).__name__}
+            self._net_stop.wait(10.0)
+
+    @staticmethod
+    def _read_wifi_signal():
+        try:
+            lines=Path('/proc/net/wireless').read_text(encoding='utf-8',errors='replace').splitlines()
+        except OSError:
+            return None,None
+        for line in lines[2:]:
+            if ':' not in line:
+                continue
+            parts=line.split(':',1)[1].split()
+            if len(parts)<3:
+                continue
+            try:
+                link=float(parts[1].rstrip('.'))
+                level=float(parts[2].rstrip('.'))
+                # Linux drivers report link either out of 70 or out of 100
+                pct=int(round(link/70.0*100)) if link<=70.0 else int(round(min(100.0,link)))
+                dbm=int(round(level)) if level<0 else None
+                return max(0,min(100,pct)),dbm
+            except ValueError:
+                continue
+        return None,None
 
     def get_voice_config(self):
         with self.lock:
@@ -352,15 +403,146 @@ class InteractionManager:
             return {'stage':'loading_model','ready':False,'percent':30,'status':'正在加载唤醒词模型（30%）','detail':'正在加载离线唤醒模型并初始化回声消除，请稍候…'}
         return {'stage':'starting','ready':False,'percent':15,'status':'正在启动语音服务（15%）','detail':'正在初始化音频设备并读取控制台配置…'}
 
+    def _voice_metrics(self,cfg,v_active,progress):
+        qa_flag=Path('/tmp/embuddy_qa_active.flag').exists()
+        running=bool(v_active or qa_flag)
+        text=read_log_tail(self.voice_log,limit=65536)
+        lines=[ln.strip() for ln in text.splitlines() if ln.strip()]
+
+        backend=None
+        vad_silence_ms=None
+        rnnoise_active=None
+        cloud_connect_sec=None
+        cloud_state='standby' if running else 'offline'
+        first_audio_samples=[]
+        last_turn_sec=None
+        last_search_sec=None
+        last_search_model=None
+        turns_completed=0
+        reconnect_count=0
+        error_count=0
+        last_error=''
+        last_user=''
+        last_reply=''
+
+        for ln in lines:
+            if '实时降噪已启用' in ln:
+                rnnoise_active=('RNNoise' in ln)
+            elif '使用基础收音' in ln:
+                rnnoise_active=False
+            m=re.search(r'\[SPEECH_BACKEND\]\s+(\S+)(?:.*vad_silence_ms=(\d+))?',ln)
+            if m:
+                backend=m.group(1)
+                if m.group(2):vad_silence_ms=int(m.group(2))
+            m=re.search(r'\[CLOUD\]\s+connected(?:\s+in\s+([0-9.]+)s)?',ln)
+            if m:
+                cloud_state='connected'
+                if m.group(1):cloud_connect_sec=round(float(m.group(1)),3)
+            elif '[CLOUD] closing' in ln:
+                if running:cloud_state='standby'
+            elif '[CLOUD_RECONNECT]' in ln or '正在重新连接百炼' in ln:
+                reconnect_count+=1
+                if running:cloud_state='reconnecting'
+                if '[CLOUD_RECONNECT]' in ln:
+                    rm=re.search(r'reason=(.+)$',ln)
+                    if rm:last_error=rm.group(1).strip()[:120]
+            m=re.search(r'\[TIMING\]\s+(?:direct_omni|unified)_first_audio_sec=([0-9.]+)',ln)
+            if m:
+                first_audio_samples.append(float(m.group(1)))
+            m=re.search(r'\[TURN_DONE\]\s+elapsed_sec=([0-9.]+)',ln)
+            if m:
+                turns_completed+=1
+                last_turn_sec=round(float(m.group(1)),2)
+            m=re.search(r'\[WEB_SEARCH\]\s+model=(\S+)\s+elapsed=([0-9.]+)s',ln)
+            if m:
+                last_search_model=m.group(1)
+                last_search_sec=round(float(m.group(2)),2)
+            elif '[WEB_SEARCH]' in ln and 'failed' in ln:
+                error_count+=1
+                last_error=ln.split('failed',1)[1].strip(': ')[:120]
+            elif ln.startswith('本轮失败：') or ln.startswith('运行失败：') or '百炼联网查询失败：' in ln:
+                error_count+=1
+                last_error=ln[:120]
+            elif ln.startswith('用户：'):
+                last_user=ln[3:].strip()[:80]
+            elif ln.startswith('回复：'):
+                last_reply=ln[3:].strip()[:120]
+            elif '待唤醒：' in ln or '回到待唤醒' in ln:
+                if running:cloud_state='standby'
+
+        # Fallback: infer backend from unified_speech_policy.json if not yet logged
+        if backend is None:
+            try:
+                usp=json.loads((self.root/'data/web_console/unified_speech_policy.json').read_text(encoding='utf-8'))
+                backend='unified_streaming_tts' if usp.get('enabled') is True else 'direct_omni'
+            except (OSError,ValueError):
+                backend='direct_omni'
+        if vad_silence_ms is None:
+            try:vad_silence_ms=int(os.environ.get('T800_VAD_SILENCE_MS','750'))
+            except ValueError:vad_silence_ms=750
+        if turns_completed==0 and last_reply:
+            turns_completed=sum(1 for ln in lines if ln.startswith('回复：'))
+
+        probe=dict(self._net_probe)
+        wifi_pct,wifi_dbm=self._read_wifi_signal()
+        last_fa=round(first_audio_samples[-1],2) if first_audio_samples else None
+        avg_fa=round(sum(first_audio_samples)/len(first_audio_samples),2) if first_audio_samples else None
+        uptime_sec=int(max(0,time.time()-self.voice_started)) if (v_active and self.voice_started) else None
+
+        stage=(progress or {}).get('stage','stopped')
+        if stage=='error' or probe.get('ok') is False:
+            health,health_label='error','网络或服务异常'
+        elif not running:
+            health,health_label='idle','未运行'
+        elif cloud_state=='reconnecting' or error_count>0 or (last_fa is not None and last_fa>2.5) or (probe.get('rtt_ms') or 0)>250:
+            health,health_label='warn','波动 / 偏慢'
+        elif stage in ('starting','loading_model','audio_ready','initializing'):
+            health,health_label='busy','启动初始化中'
+        else:
+            health,health_label='healthy','运行正常'
+
+        return {
+            'health':health,
+            'health_label':health_label,
+            'running':running,
+            'mode':'qa' if (qa_flag or self.voice_mode=='qa') else ('wake' if v_active else 'idle'),
+            'backend':backend,
+            'vad_silence_ms':vad_silence_ms,
+            'rnnoise_active':rnnoise_active,
+            'knowledge_route':'微信 Agent' if cfg.get('zenative_enabled') else '百炼联网',
+            'cloud_state':cloud_state,
+            'cloud_connect_sec':cloud_connect_sec,
+            'last_first_audio_sec':last_fa,
+            'avg_first_audio_sec':avg_fa,
+            'last_turn_sec':last_turn_sec,
+            'last_search_sec':last_search_sec,
+            'last_search_model':last_search_model,
+            'turns_completed':turns_completed,
+            'reconnect_count':reconnect_count,
+            'error_count':error_count,
+            'last_error':last_error,
+            'last_user_text':last_user,
+            'last_reply_text':last_reply,
+            'uptime_sec':uptime_sec,
+            'net_ok':probe.get('ok'),
+            'net_rtt_ms':probe.get('rtt_ms'),
+            'net_host':probe.get('host',''),
+            'net_error':probe.get('error',''),
+            'wifi_quality_pct':wifi_pct,
+            'wifi_signal_dbm':wifi_dbm,
+        }
+
     def snapshot(self):
         with self.lock:
             g_active=self.gesture_active()
             v_active=self.voice_active()
             v_cfg=load_voice_config(self.voice_config_path)
+            v_prog=self._voice_progress(v_cfg)
             return {
                 'voice_active':v_active,
                 'voice_started':self.voice_started if v_active else None,
-                'voice_progress':self._voice_progress(v_cfg),
+                'voice_progress':v_prog,
+                'voice_metrics':self._voice_metrics(v_cfg,v_active,v_prog),
                 'voice_config':v_cfg,
                 'gesture_active':g_active,
                 'gesture_current':copy.deepcopy(self.gesture_info) if g_active else None,
@@ -368,6 +550,7 @@ class InteractionManager:
             }
 
     def close(self):
+        self._net_stop.set()
         try:self.stop_gesture()
         except Exception:pass
         try:self.stop_voice()

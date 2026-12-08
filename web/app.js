@@ -238,10 +238,17 @@ function renderStatusChrome(){
   else if(active&&kind==='mapping'){locPill.className='status-pill busy';locText.textContent='建图采集中';}
   else{locPill.className='status-pill';locText.textContent='未定位';}
  }
- const vPill=$('topVoicePill'),vText=$('topVoiceText');
+ const vPill=$('topVoicePill'),vText=$('topVoiceText'),vm=inter.voice_metrics;
  if(vPill&&vText){
   if(navActive){vPill.hidden=false;vPill.className='status-pill busy';vText.textContent=qaActive?'导览 · 现场问答':'实机导览中';}
-  else if(vActive){vPill.hidden=false;vPill.className='status-pill '+(inter.voice_progress?.ready?'ready':'busy');vText.textContent=inter.voice_progress?.ready?'语音已就绪':'语音启动中';}
+  else if(vActive){
+   vPill.hidden=false;
+   const rttTag=vm?.net_rtt_ms!=null?` · ${vm.net_rtt_ms}ms`:'';
+   const cls=vm?.health==='error'?'error':vm?.health==='warn'||!inter.voice_progress?.ready?'busy':'ready';
+   vPill.className='status-pill '+cls;
+   vText.textContent=(vm?.health==='error'?'语音异常':inter.voice_progress?.ready?'语音正常':'语音启动中')+rttTag;
+  }
+  else if(vm?.net_ok===false){vPill.hidden=false;vPill.className='status-pill error';vText.textContent='云端网络不可达';}
   else{vPill.hidden=true;}
  }
  dot('tabDotMapping','tab-indicator'+(active&&kind==='mapping'?' busy':''));
@@ -376,6 +383,7 @@ function renderInteraction(){const inter=state?.interaction||{};const gestures=i
   dot('voiceDot',inter.voice_active?'ready':'');
   $('voiceProgressWrap').hidden=true;
  }
+ renderVoiceHealth(inter.voice_metrics);
  syncVoiceConfigForm(vcfg);
  const cur=inter.gesture_current;
  $('gestureStatus').textContent=inter.gesture_active?(cur?.label||'正在执行动作'):'待命';
@@ -468,6 +476,84 @@ function renderInteraction(){const inter=state?.interaction||{};const gestures=i
   body.append(btns);card.append(body);list.append(card);
  }
  renderQaConsoleModal();
+}
+function formatDuration(sec){
+ if(sec==null||!Number.isFinite(sec))return '—';
+ const m=Math.floor(sec/60),s=Math.floor(sec%60);
+ return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+function renderVoiceHealth(vm){
+ if(!vm)return;
+ const badge=$('vmHealthBadge');
+ const badgeCls=vm.health==='healthy'?'ready':vm.health==='warn'||vm.health==='busy'?'busy':vm.health==='error'?'error':'';
+ badge.textContent=vm.health_label||'未运行';
+ badge.className='drawer-badge'+(badgeCls?' '+badgeCls:'');
+
+ const backendLabel=vm.backend==='unified_streaming_tts'?'Unified TTS':'Direct Omni';
+ const rnLabel=vm.rnnoise_active===true?' · RNNoise 降噪':vm.rnnoise_active===false?' · 基础降噪':'';
+ $('vmProfileLine').textContent=`${backendLabel} · VAD ${vm.vad_silence_ms||750}ms · ${vm.knowledge_route||'百炼联网'}${rnLabel}`;
+
+ const fa=$('vmFirstAudio');
+ if(vm.last_first_audio_sec!=null){
+  fa.textContent=`${vm.last_first_audio_sec.toFixed(2)} s`;
+  fa.className=vm.last_first_audio_sec<=1.2?'ok':vm.last_first_audio_sec<=2.5?'warn':'bad';
+  $('vmAvgAudio').textContent=vm.avg_first_audio_sec!=null?`均值 ${vm.avg_first_audio_sec.toFixed(2)} s`:'首包语音';
+ }else{
+  fa.textContent='—';fa.className='';
+  $('vmAvgAudio').textContent=vm.running?'等待首轮对话':'未运行';
+ }
+
+ const rtt=$('vmNetRtt');
+ const cloudLabels={connected:'云端已连接',reconnecting:'正在重连',standby:'等待唤醒',offline:'未连接'};
+ if(vm.net_ok===false){
+  rtt.textContent='不可达';rtt.className='bad';
+  $('vmCloudState').textContent=vm.net_error||'云端连接失败';
+ }else if(vm.net_rtt_ms!=null){
+  rtt.textContent=`${vm.net_rtt_ms} ms`;
+  rtt.className=vm.net_rtt_ms<=120?'ok':vm.net_rtt_ms<=250?'warn':'bad';
+  $('vmCloudState').textContent=(cloudLabels[vm.cloud_state]||vm.cloud_state)+(vm.cloud_connect_sec!=null?` · 建连 ${vm.cloud_connect_sec}s`:'');
+ }else{
+  rtt.textContent='检测中';rtt.className='';
+  $('vmCloudState').textContent=cloudLabels[vm.cloud_state]||'待检测';
+ }
+
+ const wifi=$('vmWifi');
+ if(vm.wifi_quality_pct!=null){
+  wifi.textContent=`${vm.wifi_quality_pct}%`;
+  wifi.className=vm.wifi_quality_pct>=65?'ok':vm.wifi_quality_pct>=40?'warn':'bad';
+  $('vmWifiDbm').textContent=vm.wifi_signal_dbm!=null?`${vm.wifi_signal_dbm} dBm`:'Wi-Fi 在线';
+ }else{
+  wifi.textContent='—';wifi.className='';
+  $('vmWifiDbm').textContent='有线 / 未知';
+ }
+
+ const search=$('vmSearch');
+ if(vm.last_search_sec!=null){
+  search.textContent=`${vm.last_search_sec.toFixed(2)} s`;
+  search.className=vm.last_search_sec<=2.2?'ok':vm.last_search_sec<=4.0?'warn':'bad';
+  $('vmSearchModel').textContent=vm.last_search_model||'联网搜索';
+ }else{
+  search.textContent='—';search.className='';
+  $('vmSearchModel').textContent='本轮未触发';
+ }
+
+ const turns=$('vmTurns');
+ turns.textContent=`${vm.turns_completed||0} 轮`;
+ turns.className=(vm.error_count||0)>0||(vm.reconnect_count||0)>0?'warn':(vm.turns_completed||0)>0?'ok':'';
+ $('vmErrors').textContent=`${vm.error_count||0} 异常 · ${vm.reconnect_count||0} 重连`;
+
+ $('vmUptime').textContent=formatDuration(vm.uptime_sec);
+ $('vmMode').textContent=vm.mode==='qa'?'免唤醒问答':vm.mode==='wake'?'唤醒监听':'待机';
+
+ const hasEcho=Boolean(vm.last_user_text||vm.last_reply_text);
+ $('vmEchoBox').hidden=!hasEcho;
+ if(hasEcho){
+  $('vmLastUser').textContent=vm.last_user_text||'—';
+  $('vmLastReply').textContent=vm.last_reply_text||'—';
+ }
+ const errBox=$('vmLastError');
+ errBox.hidden=!vm.last_error;
+ if(vm.last_error)errBox.textContent=`最近异常：${vm.last_error}`;
 }
 function renderQaConsoleModal(){
  const inter=state?.interaction||{};

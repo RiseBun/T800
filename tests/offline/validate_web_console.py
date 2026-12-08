@@ -67,6 +67,22 @@ def main():
             assert page_code==200 and request('/style.css',raw=True)[0]==200
             assert request('/api/health')[1]['ok'] is True
             assert b'id="navigationController"' in page and b'value="nav2"' in page and b'value="goal_seeking"' in page
+            assert b'id="voiceHealthCard"' in page
+            app.interaction.voice_log.write_text(
+                "[SPEECH_BACKEND] direct_omni voice=Ethan vad_silence_ms=750\n"
+                "实时降噪已启用，复用已采集的底噪档案和 RNNoise。\n"
+                "[CLOUD] connected in 0.412s monotonic=1.000\n"
+                "用户：What is Syensqo?\n"
+                "[WEB_SEARCH] model=qwen-flash elapsed=1.650s\n"
+                "[TIMING] direct_omni_first_audio_sec=0.710\n"
+                "回复：Syensqo is a specialty chemicals company.\n"
+                "[TURN_DONE] elapsed_sec=2.120\n",
+                encoding='utf-8',
+            )
+            vm=request('/api/state')[1]['interaction']['voice_metrics']
+            assert vm['backend']=='direct_omni' and vm['vad_silence_ms']==750 and vm['rnnoise_active'] is True
+            assert vm['last_first_audio_sec']==0.71 and vm['last_search_sec']==1.65 and vm['turns_completed']==1
+            assert vm['last_user_text']=='What is Syensqo?' and 'Syensqo' in vm['last_reply_text']
             assert finished(post('light/set',{'mode':'steady','rgb':[0,255,0]})[1]['job'])['state']=='succeeded'
             assert bridge.last_light==6
             assert post('point/record',headers={'Origin':'http://untrusted.invalid'})[0]==403
