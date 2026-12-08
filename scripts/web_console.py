@@ -340,14 +340,15 @@ class InteractionManager:
             proc=self.gesture_proc
             if not proc or proc.poll() is not None:
                 self.gesture_proc=None
-                return {'message':'当前没有运行中的动作'}
+                threading.Thread(target=self.recover_walk_mode,daemon=True).start()
+                return {'message':'已检查并请求复位回行走模式'}
             try:os.killpg(proc.pid,signal.SIGINT)
             except ProcessLookupError:pass
-        try:proc.wait(timeout=8)
+        try:proc.wait(timeout=12)
         except subprocess.TimeoutExpired:
             try:os.killpg(proc.pid,signal.SIGTERM)
             except ProcessLookupError:pass
-            try:proc.wait(timeout=2)
+            try:proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 try:os.killpg(proc.pid,signal.SIGKILL)
                 except ProcessLookupError:pass
@@ -355,6 +356,27 @@ class InteractionManager:
         with self.lock:
             self.gesture_proc=None
         return {'message':'已停止动作并请求复位回行走模式'}
+
+    def recover_walk_mode(self):
+        """若机器人仍停留在 lower_body_balance 等非行走模式，平滑归位上肢并切回 rl_basic。"""
+        if os.name=='nt':
+            return
+        script=self.root/'scripts/tour_guide_gestures.py'
+        if not script.is_file():
+            return
+        with self.lock:
+            if self.gesture_active():
+                return
+        cmd=['python3','-u',str(script),'--action','reset','--no-voice']
+        shell_cmd='source /opt/ros/humble/setup.bash && source /app/applications/install/setup.bash && exec ' + ' '.join(
+            "'" + arg.replace("'","'\"'\"'") + "'" for arg in cmd)
+        try:
+            with self.gesture_log.open('a') as handle:
+                subprocess.run(
+                    ['bash','-lc',shell_cmd],cwd=str(self.root),env=self._audio_env(),
+                    stdin=subprocess.DEVNULL,stdout=handle,stderr=subprocess.STDOUT,timeout=15)
+        except Exception:
+            pass
 
     def _voice_progress(self,cfg):
         wake_words=parse_wake_words(cfg.get('wake_words'))
@@ -1029,9 +1051,21 @@ class App:
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action=='navigation/stop':
                 self.stop_confirmation=None
+                nav_thread=self.navigation.thread
                 nav_result=self.navigation.stop()
                 self.tour_finish.stop()
-                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已请求停止','created':time.time(),'result':nav_result}
+                def _post_stop_recover():
+                    try:
+                        if nav_thread and nav_thread.is_alive():
+                            nav_thread.join(timeout=26)
+                        if self.interaction.gesture_active():
+                            self.interaction.stop_gesture()
+                        if not self.closed and not self.navigation.active and not self.tour_finish.active and not self.interaction.gesture_active():
+                            self.interaction.recover_walk_mode()
+                    except Exception:
+                        pass
+                threading.Thread(target=_post_stop_recover,daemon=True).start()
+                job={'id':uuid.uuid4().hex,'action':action,'state':'succeeded','message':'已请求停止并恢复运动模式','created':time.time(),'result':nav_result}
                 self.jobs.append(job);self.keys[key]=job['id'];self._prune_jobs_locked();return job['id']
             if action in ('navigation/continue','navigation/end_qa'):
                 mission=self.navigation.snapshot() or {}

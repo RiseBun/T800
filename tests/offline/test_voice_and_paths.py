@@ -138,10 +138,19 @@ def main():
     assert "voice dialogue will stop" in sc_voice and "English" in sc_voice
     assert t800_voice.STOP_CONFIRM_TOOL_NAME in zh_prompt and t800_voice.STOP_CONFIRM_TOOL_NAME in en_prompt
 
+    # Verify gesture interrupt & rl_basic recovery contracts (no mid-air freeze on stop)
+    tgg_src = (root / "scripts" / "tour_guide_gestures.py").read_text(encoding="utf-8")
+    assert "SignalHandlerOptions.NO" in tgg_src
+    assert "_recover_to_rl_basic" in tgg_src
+    assert '"reset"' in tgg_src
+    nav2_src = (root / "scripts" / "nav2_live_executor.py").read_text(encoding="utf-8")
+    assert "if cur_mode != 'rl_basic' and not quit_ev.is_set():" not in nav2_src
+    assert "if cur_mode != 'rl_basic':" in nav2_src
+
     # Verify local_knowledge path resolver returns a Path object cleanly
     assert isinstance(local_knowledge.CORPUS_PATH, Path)
 
-    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "route_recommend", "stop_confirm", "local_knowledge"]}))
+    print(json.dumps({"success": True, "checks": ["workspace_root", "voice_config", "no_qa_gesture", "nav2_tour_config", "pedestrian_avoidance", "route_recommend", "stop_confirm", "gesture_stop_recovery", "local_knowledge"]}))
 
 
 if __name__ == "__main__":

@@ -861,29 +861,39 @@ def main():
                         if proc.poll() is None:
                             try:
                                 os.killpg(proc.pid, signal.SIGINT)
-                                proc.wait(timeout=8)
+                                proc.wait(timeout=12)
                             except Exception:
                                 try:
                                     os.killpg(proc.pid, signal.SIGTERM)
+                                    proc.wait(timeout=4)
                                 except Exception:
-                                    pass
+                                    try:
+                                        os.killpg(proc.pid, signal.SIGKILL)
+                                    except Exception:
+                                        pass
                         break
-            # Ensure robot returned to rl_basic even if gesture subprocess exited abnormally
+            # Always ensure robot returned to rl_basic (even after quit_ev/stop!) so it never stays stuck in lower_body_balance
+            for _ in range(5):
+                rclpy.spin_once(node, timeout_sec=0.04)
             with mutex:
                 cur_mode = (data.get('motion') or {}).get('state')
-            if cur_mode != 'rl_basic' and not quit_ev.is_set():
+            if cur_mode != 'rl_basic':
                 try:
                     req_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE)
                     mode_pub = node.create_publisher(MotionStateRequest, '/motion/set_motion_state', req_qos)
                     mreq = MotionStateRequest()
                     mreq.target_motion_name = 'rl_basic'
                     mode_pub.publish(mreq)
-                    wait_end = time.monotonic() + 3.0
-                    while time.monotonic() < wait_end and not quit_ev.is_set():
-                        pump_nav2()
+                    last_pub = time.monotonic()
+                    wait_end = last_pub + 4.5
+                    while time.monotonic() < wait_end:
+                        rclpy.spin_once(node, timeout_sec=0.04)
                         with mutex:
                             if (data.get('motion') or {}).get('state') == 'rl_basic':
                                 break
+                        if time.monotonic() - last_pub >= 0.6:
+                            mode_pub.publish(mreq)
+                            last_pub = time.monotonic()
                     node.destroy_publisher(mode_pub)
                 except Exception:
                     pass

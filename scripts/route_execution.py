@@ -130,10 +130,14 @@ class RouteExecution:
                     if proc.poll() is None:
                         try:os.killpg(proc.pid,signal.SIGINT)
                         except OSError:pass
-                    try:proc.wait(timeout=8)
+                    try:proc.wait(timeout=12)
                     except subprocess.TimeoutExpired:
                         try:os.killpg(proc.pid,signal.SIGTERM)
                         except OSError:pass
+                        try:proc.wait(timeout=4)
+                        except subprocess.TimeoutExpired:
+                            try:os.killpg(proc.pid,signal.SIGKILL)
+                            except OSError:pass
                     break
         with self.lock:self.process=None
 

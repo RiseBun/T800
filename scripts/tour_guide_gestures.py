@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.signals import SignalHandlerOptions
 
 from interface_protocol.msg import (
     JointMotionPlanRequest,
@@ -117,6 +119,10 @@ _PLAY_LOCK = threading.Lock()
 
 class _SpeechFinished(Exception):
     """内部控制信号：语音播报结束，立即优雅收手归位"""
+
+
+class _StopRequested(Exception):
+    """内部控制信号：收到外部停止信号，立即中断播报与动作，平滑归位并切回 rl_basic"""
 
 
 def _boost_wav_loudness(wav_path: Path, gain: float = 2.6) -> None:
@@ -342,9 +348,11 @@ class VoiceSpeaker:
 class TourGestureController(Node):
     """T800 Pro 上肢 + 灵巧手同步动作规划器封装"""
 
-    def __init__(self, speaker: VoiceSpeaker):
+    def __init__(self, speaker: VoiceSpeaker, stop_event: Optional[threading.Event] = None):
         super().__init__("tour_guide_gesture_controller")
         self.speaker = speaker
+        self.stop_event: Optional[threading.Event] = stop_event
+        self._in_recovery: bool = False
         self.speech_done_event: Optional[threading.Event] = None
         self.suppress_neutral: bool = False
         self.is_neutral: bool = True
@@ -388,24 +396,34 @@ class TourGestureController(Node):
     def _on_motion_state(self, msg: MotionState):
         self._motion_state = msg
 
-    def switch_mode(self, target_mode: str, timeout_sec: float = 5.0) -> None:
+    def _check_stop(self) -> None:
+        if not self._in_recovery and self.stop_event is not None and self.stop_event.is_set():
+            raise _StopRequested()
+
+    def switch_mode(self, target_mode: str, timeout_sec: float = 6.0) -> None:
         if self._motion_state is not None and self._motion_state.current_motion_task == target_mode:
             return
         print(f"[运控] 正在切换到 {target_mode}...", flush=True)
         req = MotionStateRequest()
         req.target_motion_name = target_mode
         self._mode_pub.publish(req)
-        deadline = time.monotonic() + timeout_sec
+        last_pub = time.monotonic()
+        deadline = last_pub + timeout_sec
         while rclpy.ok() and time.monotonic() < deadline:
             rclpy.spin_once(self, timeout_sec=0.02)
             if self._motion_state is not None and self._motion_state.current_motion_task == target_mode:
                 print(f"[运控] 已切换到 {target_mode}", flush=True)
                 return
+            now = time.monotonic()
+            if now - last_pub >= 0.8:
+                self._mode_pub.publish(req)
+                last_pub = now
         raise RuntimeError(f"切换模式 {target_mode} 超时")
 
     def wait_ready(self, timeout_sec: float = 8.0) -> None:
         deadline = time.monotonic() + timeout_sec
         while rclpy.ok() and time.monotonic() < deadline:
+            self._check_stop()
             rclpy.spin_once(self, timeout_sec=0.02)
             if (
                 self._motion_state is not None
@@ -426,6 +444,7 @@ class TourGestureController(Node):
 
         idle_deadline = time.monotonic() + 5.0
         while rclpy.ok() and time.monotonic() < idle_deadline:
+            self._check_stop()
             rclpy.spin_once(self, timeout_sec=0.02)
             if self._plan_state.status == JointMotionPlanState.IDLE:
                 return
@@ -441,12 +460,14 @@ class TourGestureController(Node):
         use_gravity_compensation: bool = True,
     ) -> None:
         """下发单段关节轨迹并同步等待执行完成"""
-        if self.speech_done_event is not None and self.speech_done_event.is_set():
+        self._check_stop()
+        if not self._in_recovery and self.speech_done_event is not None and self.speech_done_event.is_set():
             raise _SpeechFinished()
         t0 = time.monotonic()
         while rclpy.ok() and (self._plan_state is None or self._plan_state.status != JointMotionPlanState.IDLE):
             rclpy.spin_once(self, timeout_sec=0.02)
-            if self.speech_done_event is not None and self.speech_done_event.is_set():
+            self._check_stop()
+            if not self._in_recovery and self.speech_done_event is not None and self.speech_done_event.is_set():
                 raise _SpeechFinished()
             if time.monotonic() - t0 > 5.0:
                 raise RuntimeError("等待规划器 IDLE 超时")
@@ -473,7 +494,8 @@ class TourGestureController(Node):
             if st == JointMotionPlanState.EXECUTING:
                 seen_exec = True
             elif seen_exec and st == JointMotionPlanState.IDLE:
-                if self.speech_done_event is not None and self.speech_done_event.is_set():
+                self._check_stop()
+                if not self._in_recovery and self.speech_done_event is not None and self.speech_done_event.is_set():
                     raise _SpeechFinished()
                 return
         if not seen_exec:
@@ -526,7 +548,8 @@ class TourGestureController(Node):
         effective = seconds * 0.55 if self.suppress_neutral else seconds
         end = time.monotonic() + effective
         while rclpy.ok() and time.monotonic() < end:
-            if self.speech_done_event is not None and self.speech_done_event.is_set():
+            self._check_stop()
+            if not self._in_recovery and self.speech_done_event is not None and self.speech_done_event.is_set():
                 raise _SpeechFinished()
             rclpy.spin_once(self, timeout_sec=0.02)
 
@@ -1144,9 +1167,13 @@ def _run_action_synced_with_speech(
     def _play_worker():
         try:
             # 先让手臂起手 0.45s，再响起清晰男声讲解
-            time.sleep(0.45)
+            if ctrl.stop_event is not None:
+                if ctrl.stop_event.wait(0.45):
+                    return
+            else:
+                time.sleep(0.45)
             print(f"[语音播报] {speech_text}", flush=True)
-            ctrl.speaker.play_wav(wav_path)
+            ctrl.speaker.play_wav(wav_path, cancel_event=ctrl.stop_event)
         finally:
             speech_done.set()
 
@@ -1157,20 +1184,26 @@ def _run_action_synced_with_speech(
     ctrl.suppress_neutral = True
     player = threading.Thread(target=_play_worker, daemon=True)
     player.start()
+    stopped = False
     try:
         idx = 0
         while rclpy.ok() and not speech_done.is_set():
+            ctrl._check_stop()
             ckey, cfn = combo_fns[idx % len(combo_fns)]
             print(f"[同步动作] {ckey} (第 {idx + 1} 段)", flush=True)
             cfn(ctrl)
             idx += 1
     except _SpeechFinished:
         print("[同步停止] 讲解词播报结束，动作同步收手归位", flush=True)
+    except _StopRequested:
+        stopped = True
+        raise
     finally:
         ctrl.speech_done_event = None
         ctrl.suppress_neutral = False
         player.join(timeout=2.0)
-        action_neutral(ctrl, duration=0.8, force=True)
+        if not stopped:
+            action_neutral(ctrl, duration=0.8, force=True)
 
 
 def _run_farewell_once(ctrl, fn, speech_text):
@@ -1183,8 +1216,12 @@ def _run_farewell_once(ctrl, fn, speech_text):
     errors = []
     def play():
         try:
-            time.sleep(0.45)
-            ctrl.speaker.play_wav(wav_path)
+            if ctrl.stop_event is not None:
+                if ctrl.stop_event.wait(0.45):
+                    return
+            else:
+                time.sleep(0.45)
+            ctrl.speaker.play_wav(wav_path, cancel_event=ctrl.stop_event)
         except Exception as exc:
             errors.append(exc)
         finally:
@@ -1216,23 +1253,86 @@ def run_tour_loop(
         action_neutral(ctrl, duration=1.2, force=True)
     round_idx = 0
     while rclpy.ok():
+        ctrl._check_stop()
         round_idx += 1
         print(f"\n========== 第 {round_idx} 轮导览动作展示 ==========", flush=True)
         for key, cn_name, fn in actions:
             if not rclpy.ok():
                 return
+            ctrl._check_stop()
             if key == "early_farewell":
                 _run_farewell_once(ctrl, fn, speech_text)
             elif speech_text:
                 _run_action_synced_with_speech(ctrl, key, cn_name, fn, speech_text, action_map)
             else:
                 if announce:
-                    ctrl.speaker.speak(f"下一个是{cn_name}")
+                    ctrl.speaker.speak(f"下一个是{cn_name}", cancel_event=ctrl.stop_event)
+                    ctrl._check_stop()
                 print(f"[执行动作] {key} ({cn_name})", flush=True)
                 fn(ctrl)
                 ctrl.hold(pause_sec)
         if loops > 0 and round_idx >= loops:
             break
+
+
+def _recover_to_rl_basic(ctrl: TourGestureController, *, force_neutral: bool = False, keep_balance: bool = False) -> None:
+    """在 rclpy 仍存活时优雅收尾：等待当前段结束 -> 上肢平滑回到中立姿 -> 切回 rl_basic 行走模式。"""
+    ctrl._in_recovery = True
+    ctrl.speech_done_event = None
+    ctrl.suppress_neutral = False
+    try:
+        # 补读一次最新运控与规划状态，并等待发布者完成 DDS 匹配
+        wait_state_end = time.monotonic() + 3.0
+        while (
+            rclpy.ok()
+            and (
+                ctrl._motion_state is None
+                or ctrl._plan_state is None
+                or ctrl._plan_pub.get_subscription_count() == 0
+                or ctrl._mode_pub.get_subscription_count() == 0
+            )
+            and time.monotonic() < wait_state_end
+        ):
+            rclpy.spin_once(ctrl, timeout_sec=0.02)
+        cur_mode = ctrl._motion_state.current_motion_task if ctrl._motion_state is not None else None
+        if cur_mode == "lower_body_balance":
+            # 若上肢规划器仍在执行前一段，先等其到达 IDLE 再下发回中指令
+            idle_end = time.monotonic() + 4.5
+            while rclpy.ok() and ctrl._plan_state is not None and ctrl._plan_state.status != JointMotionPlanState.IDLE and time.monotonic() < idle_end:
+                rclpy.spin_once(ctrl, timeout_sec=0.02)
+            if force_neutral or not ctrl.is_neutral:
+                try:
+                    print("[复位] 正在将上肢平滑归位至自然中立姿...", flush=True)
+                    action_neutral(ctrl, duration=1.0, force=True)
+                    print("[复位] 上肢已归位", flush=True)
+                except Exception as exc:
+                    print(f"[复位] 上肢归位异常（仍继续尝试切回行走模式）: {exc}", flush=True)
+        if not keep_balance:
+            try:
+                ctrl.switch_mode("rl_basic", timeout_sec=6.0)
+            except Exception as exc:
+                print(f"[运控] 自动切回 rl_basic 失败: {exc}", flush=True)
+    finally:
+        ctrl._in_recovery = False
+
+
+def _probe_current_motion_mode(timeout_sec: float = 1.2) -> Optional[str]:
+    """只读探测当前 /motion/motion_state（不创建任何发布者，避免产生 DDS 竞争者）。"""
+    probe = Node("tour_gesture_mode_probe")
+    state_qos = QoSProfile(
+        depth=1,
+        reliability=ReliabilityPolicy.BEST_EFFORT,
+        durability=DurabilityPolicy.VOLATILE,
+    )
+    latest = [None]
+    probe.create_subscription(MotionState, "/motion/motion_state", lambda m: latest.__setitem__(0, m.current_motion_task), state_qos)
+    try:
+        end = time.monotonic() + timeout_sec
+        while rclpy.ok() and latest[0] is None and time.monotonic() < end:
+            rclpy.spin_once(probe, timeout_sec=0.02)
+        return latest[0]
+    finally:
+        probe.destroy_node()
 
 
 def main():
@@ -1243,8 +1343,8 @@ def main():
         "--action",
         type=str,
         default="all",
-        choices=["all", "none"] + [a[0] for a in TOUR_ACTIONS],
-        help="执行全部循环、仅语音(none)或指定单个动作",
+        choices=["all", "none", "reset"] + [a[0] for a in TOUR_ACTIONS],
+        help="执行全部循环、仅语音(none)、仅复位回行走模式(reset)或指定单个动作",
     )
     parser.add_argument("--speech", type=str, default="", help="自定义语音台词（设置后与动作时长同步）")
     parser.add_argument("--voice", type=str, default="Ethan", help="TTS 音色（默认 Ethan 男声）")
@@ -1263,18 +1363,46 @@ def main():
             print(f"{i:2d}. {key:<18s} | {cn_name:<12s} | {fn.__name__}")
         return
 
-    speaker = VoiceSpeaker(voice=args.voice, enabled=not args.no_voice)
+    stop_event = threading.Event()
+
+    def _on_stop_signal(signum, _frame):
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _on_stop_signal)
+    signal.signal(signal.SIGTERM, _on_stop_signal)
+
+    speaker = VoiceSpeaker(voice=args.voice, enabled=(not args.no_voice and args.action != "reset"))
 
     # 仅语音播报模式（不连接 ROS2 运控，不移动机器人）
     if args.action == "none":
         if args.speech.strip():
-            speaker.speak(args.speech.strip())
+            speaker.speak(args.speech.strip(), cancel_event=stop_event)
+        return
+
+    # 必须使用 SignalHandlerOptions.NO，防止 SIGINT 立刻关闭 rclpy 导致上肢无法复位、无法切回 rl_basic！
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+
+    # 仅复位回行走模式：若已在 rl_basic 则只读探测后立即退出，不创建任何控制发布者
+    if args.action == "reset":
+        try:
+            cur_mode = _probe_current_motion_mode(timeout_sec=1.2)
+            if cur_mode == "rl_basic":
+                print("[运控] 已处于 rl_basic 运动模式，无需复位", flush=True)
+                return
+            ctrl = TourGestureController(speaker, stop_event=stop_event)
+            try:
+                _recover_to_rl_basic(ctrl, force_neutral=(cur_mode == "lower_body_balance"), keep_balance=False)
+            finally:
+                ctrl.destroy_node()
+        finally:
+            if rclpy.ok():
+                rclpy.shutdown()
         return
 
     selected = [a for a in TOUR_ACTIONS if a[0] != "early_farewell"] if args.action == "all" else [a for a in TOUR_ACTIONS if a[0] == args.action]
 
-    rclpy.init()
-    ctrl = TourGestureController(speaker)
+    ctrl = TourGestureController(speaker, stop_event=stop_event)
+    interrupted = False
     try:
         ctrl.wait_ready()
         run_tour_loop(
@@ -1285,19 +1413,12 @@ def main():
             announce=not args.no_announce,
             speech_text=args.speech.strip(),
         )
-    except KeyboardInterrupt:
-        print("\n[停止] 收到中断，正在平滑复位...", flush=True)
+    except (_StopRequested, KeyboardInterrupt):
+        interrupted = True
+        print("\n[停止] 收到中断信号，正在停止播报、平滑复位上肢并切回 rl_basic...", flush=True)
     finally:
-        try:
-            if not ctrl.is_neutral:
-                action_neutral(ctrl, duration=0.8, force=True)
-        except Exception:
-            pass
-        if not args.keep_balance:
-            try:
-                ctrl.switch_mode("rl_basic")
-            except Exception as exc:
-                print(f"[运控] 自动切回 rl_basic 失败: {exc}", flush=True)
+        stop_event.set()
+        _recover_to_rl_basic(ctrl, force_neutral=interrupted, keep_balance=args.keep_balance)
         ctrl.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
