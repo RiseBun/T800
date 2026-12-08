@@ -13,14 +13,14 @@ ZERO = (0.0, 0.0, 0.0)
 
 DEFAULT_CONFIG = {
     'global_costmap': {
-        'robot_radius': 0.48,
-        'inflation_radius': 0.90,
-        'cost_scaling_factor': 2.5,
+        'robot_radius': 0.55,
+        'inflation_radius': 1.05,
+        'cost_scaling_factor': 2.0,
     },
     'local_costmap': {
-        'robot_radius': 0.40,
-        'inflation_radius': 0.52,
-        'cost_scaling_factor': 5.0,
+        'robot_radius': 0.44,
+        'inflation_radius': 0.60,
+        'cost_scaling_factor': 4.0,
         'width': 6,
         'height': 6,
         'obstacle_max_range': 2.2,
@@ -30,14 +30,16 @@ DEFAULT_CONFIG = {
     },
     'controller': {
         'desired_linear_vel': 0.52,
-        'lookahead_dist': 1.20,
-        'min_lookahead_dist': 0.95,
-        'max_lookahead_dist': 1.60,
-        'lookahead_time': 1.8,
+        'lookahead_dist': 0.85,
+        'min_lookahead_dist': 0.65,
+        'max_lookahead_dist': 1.20,
+        'lookahead_time': 1.2,
         'rotate_to_heading_angular_vel': 0.58,
-        'rotate_to_heading_min_angle': 0.80,
+        'rotate_to_heading_min_angle': 0.45,
         'min_approach_linear_velocity': 0.20,
-        'cost_scaling_dist': 0.50,
+        'regulated_linear_scaling_min_radius': 0.90,
+        'regulated_linear_scaling_min_speed': 0.18,
+        'cost_scaling_dist': 0.55,
         'cost_scaling_gain': 0.75,
         'max_allowed_time_to_collision_up_to_carrot': 0.65,
         'movement_time_allowance': 10.0,
@@ -46,8 +48,10 @@ DEFAULT_CONFIG = {
         'coast_lead': 0.65,
         'min_cmd_x': 0.45,
         'max_cmd_x': 0.80,
-        'walk_max_cmd_z': 0.42,
-        'walk_wz_gain': 1.00,
+        'walk_max_cmd_z': 0.55,
+        'walk_wz_gain': 1.10,
+        'sharp_turn_wz_thresh': 0.32,
+        'sharp_turn_vx_max': 0.28,
         'turn_min_cmd_z': 0.60,
         'turn_max_cmd_z': 0.74,
         'strafe_min_cmd_y': 0.42,
@@ -69,6 +73,12 @@ DEFAULT_CONFIG = {
         'bypass_after_sec': 5.0,
         'bypass_retry_sec': 4.0,
         'bypass_window_sec': 10.0,
+        'bypass_mark_lat_m': 0.62,
+        'detour_min_wall_clearance_m': 0.48,
+        'wall_guard_min_m': 0.35,
+        'wall_guard_max_m': 0.72,
+        'wall_guard_lat_m': 0.36,
+        'wall_guard_min_points': 25,
         'allow_pivot_when_blocked': True,
     },
     'speech': {
@@ -122,13 +132,19 @@ def adapt_nav2_cmd(vx, wz, dist_to_goal, measured_linear, coast_lead=None, adapt
     max_x = float(cfg['max_cmd_x'])
     walk_max_z = float(cfg['walk_max_cmd_z'])
     walk_gain = float(cfg['walk_wz_gain'])
+    sharp_wz = float(cfg.get('sharp_turn_wz_thresh', 0.32))
+    sharp_vx = float(cfg.get('sharp_turn_vx_max', 0.28))
     turn_min_z = float(cfg['turn_min_cmd_z'])
     turn_max_z = float(cfg['turn_max_cmd_z'])
 
+    # Tight curve / detour bend: pivot cleanly in place instead of swinging wide at min_cmd_x.
     if dist_to_goal <= lead and measured_linear > 0.12:
         cmd_x = 0.0
+    elif abs(wz) >= sharp_wz and vx <= sharp_vx:
+        cmd_x = 0.0
     elif vx > 0.04:
-        cmd_x = min(max_x, min_x + (min(vx, 0.55) / 0.55) * (max_x - min_x))
+        curve_damp = max(0.0, 1.0 - 0.9 * max(0.0, abs(wz) - 0.12))
+        cmd_x = min(max_x, min_x + (min(vx, 0.55) / 0.55) * (max_x - min_x) * curve_damp)
     else:
         cmd_x = 0.0
 
@@ -141,6 +157,34 @@ def adapt_nav2_cmd(vx, wz, dist_to_goal, measured_linear, coast_lead=None, adapt
     else:
         cmd_z = 0.0
     return (float(cmd_x), 0.0, float(cmd_z))
+
+
+def path_min_clearance(points_xy, clearance_map, *, skip_initial_m=0.25, max_distance_m=2.5):
+    """Return minimum static-wall clearance (m) along the initial segment of a planned path."""
+    if clearance_map is None or not points_xy or len(points_xy) < 2:
+        return float('inf')
+    edt_m, ox, oy, res = clearance_map
+    rows_n, cols_n = edt_m.shape
+    min_clr = float('inf')
+    acc = 0.0
+    prev = (float(points_xy[0][0]), float(points_xy[0][1]))
+    for raw in points_xy[1:]:
+        cur = (float(raw[0]), float(raw[1]))
+        acc += math.hypot(cur[0] - prev[0], cur[1] - prev[1])
+        prev = cur
+        if acc < skip_initial_m:
+            continue
+        c = int(round((cur[0] - ox) / res))
+        r = rows_n - 1 - int(round((cur[1] - oy) / res))
+        if 0 <= r < rows_n and 0 <= c < cols_n:
+            clr = float(edt_m[r, c])
+        else:
+            clr = 0.0
+        if clr < min_clr:
+            min_clr = clr
+        if acc >= max_distance_m:
+            break
+    return min_clr
 
 
 def build_static_clearance_map(map_yaml_path):

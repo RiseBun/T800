@@ -95,6 +95,21 @@ def main():
     assert st_post["clear_costmap_after_bypass"] is True
     assert av.update(18.1, False)["clear_costmap_after_bypass"] is False
 
+    # Verify tight-turn velocity adapter & detour wall clearance guard
+    assert nav_cfg["global_costmap"]["robot_radius"] >= 0.55
+    assert nav_cfg["controller"]["lookahead_dist"] <= 0.90
+    assert nav_cfg["controller"]["rotate_to_heading_min_angle"] <= 0.50
+    sharp_cmd = t800_vel_adapter.adapt_nav2_cmd(0.20, 0.40, 3.0, 0.10, adapter_cfg=nav_cfg["adapter"])
+    assert sharp_cmd[0] == 0.0 and abs(sharp_cmd[2]) >= nav_cfg["adapter"]["turn_min_cmd_z"], sharp_cmd
+    cruise_cmd = t800_vel_adapter.adapt_nav2_cmd(0.50, 0.05, 3.0, 0.40, adapter_cfg=nav_cfg["adapter"])
+    assert cruise_cmd[0] >= 0.60, cruise_cmd
+    import numpy as np
+    edt = np.full((60, 60), 1.0, dtype=np.float32)
+    edt[:, 20:25] = 0.30  # narrow wall strip near x = 1.0..1.25m
+    cmap = (edt, 0.0, 0.0, 0.05)
+    assert t800_vel_adapter.path_min_clearance([(0.5, 1.5), (1.1, 1.5), (1.8, 1.5)], cmap) < 0.48
+    assert t800_vel_adapter.path_min_clearance([(0.5, 1.5), (0.5, 2.2), (0.5, 2.8)], cmap) >= 0.90
+
     # Verify route recommendation intent matcher & output formatter
     assert t800_voice.matches_route_recommend_intent("你好，能不能推荐一条参观路线？") is True
     assert t800_voice.matches_route_recommend_intent("可以介绍一下展厅吗") is True

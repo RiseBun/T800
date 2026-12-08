@@ -38,6 +38,7 @@ from t800_vel_adapter import (
     adapt_nav2_cmd,
     build_static_clearance_map,
     load_nav2_tour_config,
+    path_min_clearance,
     smooth_static_path,
 )
 from embuddy_mapping.cloud_exclusion import FILTERED_TOPIC
@@ -180,6 +181,9 @@ class LiveNav2Stack:
                         'rotate_to_heading_angular_vel': float(c_cfg['rotate_to_heading_angular_vel']),
                         'rotate_to_heading_min_angle': float(c_cfg['rotate_to_heading_min_angle']),
                         'min_approach_linear_velocity': float(c_cfg['min_approach_linear_velocity']),
+                        'use_regulated_linear_velocity_scaling': True,
+                        'regulated_linear_scaling_min_radius': float(c_cfg.get('regulated_linear_scaling_min_radius', 0.90)),
+                        'regulated_linear_scaling_min_speed': float(c_cfg.get('regulated_linear_scaling_min_speed', 0.18)),
                         'use_cost_regulated_linear_velocity_scaling': True,
                         'cost_scaling_dist': float(c_cfg['cost_scaling_dist']),
                         'cost_scaling_gain': float(c_cfg['cost_scaling_gain']),
@@ -588,11 +592,12 @@ def main():
                 cy, sy = math.cos(float(pose[2])), math.sin(float(pose[2]))
                 fwd = dx * cy + dy * sy
                 lat = -dx * sy + dy * cy
+                mark_lat = float(avoid_cfg.get('bypass_mark_lat_m', 0.62))
                 mask = (
                     np.isfinite(map_points).all(1)
                     & (h >= 0.42) & (h < 2.0)
                     & (fwd >= 0.45) & (fwd <= 2.25)
-                    & (np.abs(lat) <= 0.85)
+                    & (np.abs(lat) <= mark_lat)
                 )
                 sel = map_points[mask]
                 sel_h = h[mask]
@@ -1256,18 +1261,22 @@ def main():
                 report['planned_path'] = path_xy
                 s_init = dict(data)
             p_init, _, _, _ = current_body_pose(s_init)
-            depart_yaw = float(p_init[2])
-            if len(path_xy) >= 2:
-                x0, y0 = path_xy[0]
-                target_pt = path_xy[-1]
-                for px, py in path_xy[1:]:
-                    if math.hypot(px - x0, py - y0) >= 0.85:
+            def _path_initial_yaw(pts_xy, fallback_yaw, look_m=0.80):
+                if len(pts_xy) < 2:
+                    return float(fallback_yaw)
+                x0, y0 = pts_xy[0]
+                target_pt = pts_xy[-1]
+                for px, py in pts_xy[1:]:
+                    if math.hypot(px - x0, py - y0) >= look_m:
                         target_pt = [px, py]
                         break
                 if math.hypot(target_pt[0] - x0, target_pt[1] - y0) > 0.15:
-                    depart_yaw = math.atan2(target_pt[1] - y0, target_pt[0] - x0)
+                    return math.atan2(target_pt[1] - y0, target_pt[0] - x0)
+                return float(fallback_yaw)
+
+            depart_yaw = _path_initial_yaw(path_xy, p_init[2], look_m=0.85)
             init_dist = math.dist(p_init[:2], goal[:2])
-            need_depart_align = init_dist > a.position_tolerance and abs(wrap_angle(depart_yaw - p_init[2])) > math.radians(45.0)
+            need_depart_align = init_dist > a.position_tolerance and abs(wrap_angle(depart_yaw - p_init[2])) > math.radians(35.0)
             turn_ctrl = PredictiveTurn(
                 revalidate_progress=True,
                 min_cmd=float(adapter_cfg['turn_min_cmd_z']),
@@ -1367,7 +1376,7 @@ def main():
                         turn_ctrl.reset()
                         rest_at = None
                         cmd_vel = ZERO
-                    elif abs(depart_err) <= math.radians(18.0) or now >= depart_align_deadline:
+                    elif abs(depart_err) <= math.radians(15.0) or now >= depart_align_deadline:
                         with mutex:
                             command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
                         try:
@@ -1380,7 +1389,7 @@ def main():
                         phase = 'NAV2_FOLLOWING'
                         cmd_vel = ZERO
                     else:
-                        wz = turn_ctrl.update(now, depart_err, angular, math.radians(18.0))
+                        wz = turn_ctrl.update(now, depart_err, angular, math.radians(15.0))
                         cmd_vel = (0.0, 0.0, wz)
                 elif phase == 'NAV2_FOLLOWING':
                     # Two-stage stability-first pedestrian avoidance:
@@ -1447,12 +1456,29 @@ def main():
                                 if quit_ev.is_set():
                                     break
                                 detour_path = nav2.plan(pose, goal, allow_shortcut=False)
-                                fixed_path = detour_path
-                                path_xy = [[p.pose.position.x, p.pose.position.y] for p in fixed_path.poses]
-                                with mutex:
-                                    report['planned_path'] = path_xy
-                                nav2.start_follow(fixed_path)
-                                write_progress(st_idx, 'NAV2_FOLLOWING', f'已规划绕行前方行人，继续前往站点「{st_name}」', force=True)
+                                detour_xy = [[p.pose.position.x, p.pose.position.y] for p in detour_path.poses]
+                                min_detour_clr = path_min_clearance(detour_xy, nav2.clearance_map, max_distance_m=2.5)
+                                req_detour_clr = float(avoid_cfg.get('detour_min_wall_clearance_m', 0.48))
+                                if min_detour_clr < req_detour_clr:
+                                    # Detour squeezes too close to static walls: reject and keep yielding safely
+                                    nav2.clear_costmaps()
+                                    write_progress(st_idx, 'WAITING_PERSON', f'站点「{st_name}」侧方净空不足（{min_detour_clr:.2f}m），原地礼让等待')
+                                else:
+                                    fixed_path = detour_path
+                                    path_xy = detour_xy
+                                    with mutex:
+                                        report['planned_path'] = path_xy
+                                    detour_yaw = _path_initial_yaw(detour_xy, pose[2], look_m=0.80)
+                                    if abs(wrap_angle(detour_yaw - pose[2])) > math.radians(20.0):
+                                        nav2.cancel_follow()
+                                        depart_yaw = detour_yaw
+                                        depart_align_deadline = time.monotonic() + 8.0
+                                        turn_ctrl.reset()
+                                        phase = 'DEPART_ALIGN'
+                                        write_progress(st_idx, 'DEPART_ALIGN', f'已规划安全绕行路径，先原地转向对准新方向', force=True)
+                                    else:
+                                        nav2.start_follow(fixed_path)
+                                        write_progress(st_idx, 'NAV2_FOLLOWING', f'已规划绕行前方行人，继续前往站点「{st_name}」', force=True)
                             except Exception:
                                 # Corridor completely packed: clear transient ghost cells and keep waiting calmly
                                 nav2.clear_costmaps()
@@ -1463,7 +1489,9 @@ def main():
                     elif enroute_pause_ev.is_set():
                         enroute_pause_ev.clear()
 
-                    if dist <= a.position_tolerance:
+                    if phase != 'NAV2_FOLLOWING':
+                        cmd_vel = ZERO
+                    elif dist <= a.position_tolerance:
                         enroute_pause_ev.clear()
                         with mutex:
                             command.update(at=time.monotonic(), velocity=ZERO, ready=True, replanning=True)
@@ -1488,6 +1516,30 @@ def main():
                         rpp_abort_streak = 0
                         raw_cmd = adapt_nav2_cmd(nc['vx'], nc['wz'], dist, linear, adapter_cfg=adapter_cfg)
                         cmd_vel = avoidance.filter_velocity(raw_cmd, now)
+                        # Close-range hard wall collision guard (includes static walls): never push forward into a wall
+                        if cmd_vel[0] > 0.0 and len(pts):
+                            n_wg = np.asarray(bundle['floor_normal'])
+                            h_wg = pts @ n_wg + bundle['floor_offset']
+                            dx_wg = pts[:, 0] - float(pose[0])
+                            dy_wg = pts[:, 1] - float(pose[1])
+                            cy_wg, sy_wg = math.cos(float(pose[2])), math.sin(float(pose[2]))
+                            fwd_wg = dx_wg * cy_wg + dy_wg * sy_wg
+                            lat_wg = -dx_wg * sy_wg + dy_wg * cy_wg
+                            wg_cnt = int(np.count_nonzero(
+                                np.isfinite(pts).all(1)
+                                & (h_wg >= float(avoid_cfg.get('min_height_m', 0.45)))
+                                & (h_wg < float(avoid_cfg.get('max_height_m', 1.90)))
+                                & (fwd_wg >= float(avoid_cfg.get('wall_guard_min_m', 0.35)))
+                                & (fwd_wg <= float(avoid_cfg.get('wall_guard_max_m', 0.72)))
+                                & (np.abs(lat_wg) <= float(avoid_cfg.get('wall_guard_lat_m', 0.36)))
+                            ))
+                            if wg_cnt >= int(avoid_cfg.get('wall_guard_min_points', 25)):
+                                if abs(cmd_vel[2]) > 0.03:
+                                    turn_min_z = float(adapter_cfg.get('turn_min_cmd_z', 0.60))
+                                    turn_max_z = float(adapter_cfg.get('turn_max_cmd_z', 0.74))
+                                    cmd_vel = (0.0, 0.0, math.copysign(min(turn_max_z, max(turn_min_z, abs(cmd_vel[2]))), cmd_vel[2]))
+                                else:
+                                    cmd_vel = ZERO
                         if enroute_text and not enroute_started and cmd_vel[0] > 0.0:
                             enroute_started = True
                             enroute_thread = start_enroute_speech(enroute_text)
