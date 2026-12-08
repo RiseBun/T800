@@ -927,8 +927,8 @@ def main():
                 return str(speech_cfg.get('blocked_prompt', '') or '').strip()
             return str(speech_cfg.get('blocked_prompt_en', '') or speech_cfg.get('blocked_prompt', '') or '').strip()
 
-        blocked_after_sec = float(speech_cfg.get('blocked_prompt_after_sec', 0.65))
-        blocked_cooldown_sec = float(speech_cfg.get('blocked_prompt_cooldown_sec', 15.0))
+        blocked_after_sec = float(speech_cfg.get('blocked_prompt_after_sec', 0.35))
+        blocked_cooldown_sec = float(speech_cfg.get('blocked_prompt_cooldown_sec', 1.5))
         tts_voice = str(speech_cfg.get('voice', 'Ethan') or 'Ethan')
         last_blocked_prompt_at = [0.0]
         last_blocked_prompt_pose = [None]
@@ -1153,9 +1153,6 @@ def main():
                 return
             if now_b - last_blocked_prompt_at[0] < blocked_cooldown_sec:
                 return
-            if cur_pose is not None and last_blocked_prompt_pose[0] is not None:
-                if math.dist(cur_pose[:2], last_blocked_prompt_pose[0]) < 1.2 and (now_b - last_blocked_prompt_at[0]) < max(blocked_cooldown_sec * 1.5, 22.0):
-                    return
             last_blocked_prompt_at[0] = now_b
             if cur_pose is not None:
                 last_blocked_prompt_pose[0] = (float(cur_pose[0]), float(cur_pose[1]))
@@ -1169,6 +1166,7 @@ def main():
                 except Exception:
                     pass
                 finally:
+                    last_blocked_prompt_at[0] = time.monotonic()
                     blocked_prompt_busy[0] = False
 
             threading.Thread(target=_worker, daemon=True).start()

@@ -55,14 +55,16 @@ def main():
         assert reset_cfg["primary_language"] == "en"
         assert reset_cfg["dashscope_api_key"] == "dummy-ds-key"
 
-    # Verify nav2_tour_params.yaml loads cleanly (including avoidance & bilingual yield prompts)
+    # Verify nav2_tour_params.yaml loads cleanly (including 7s pedestrian hold & continuous '请让一下' prompt)
     nav_cfg = t800_vel_adapter.load_nav2_tour_config(root / "config" / "nav2_tour_params.yaml")
     assert nav_cfg["speech"]["voice"] == "Ethan"
-    assert nav_cfg["speech"]["blocked_prompt"] and nav_cfg["speech"]["blocked_prompt_en"]
+    assert nav_cfg["speech"]["blocked_prompt"] == "请让一下" and nav_cfg["speech"]["blocked_prompt_en"] == "请让一下"
+    assert nav_cfg["speech"]["blocked_prompt_cooldown_sec"] <= 2.0
     assert nav_cfg["adapter"]["max_cmd_x"] >= nav_cfg["adapter"]["min_cmd_x"]
     assert nav_cfg["avoidance"]["enabled"] is True
+    assert nav_cfg["avoidance"]["bypass_after_sec"] == 7.0
 
-    # Verify PedestrianAvoidanceState two-stage stability & anti-deadlock behavior
+    # Verify PedestrianAvoidanceState two-stage stability & 7s minimum stop wait
     av = t800_vel_adapter.PedestrianAvoidanceState(nav_cfg["avoidance"])
     # 1. Transient 2-frame lidar noise must NOT pause walking
     assert av.update(1.00, True)["paused"] is False
@@ -74,21 +76,24 @@ def main():
     st = av.update(2.16, True)
     assert st["paused"] is True and st["trigger_bypass"] is False
     assert av.filter_velocity((0.60, 0.0, 0.25), 2.16) == t800_vel_adapter.ZERO
-    # 3. Persistent block >= 3.0s triggers bypass; during bypass window in-place pivot is allowed while vx stays 0
-    st_bp = av.update(5.25, True)
+    # 3. Still blocked at 5.5s (< 7.0s): must keep holding in place without triggering bypass
+    st_hold = av.update(7.66, True)
+    assert st_hold["paused"] is True and st_hold["trigger_bypass"] is False
+    # 4. Persistent block >= 7.0s triggers bypass; during bypass window in-place pivot is allowed while vx stays 0
+    st_bp = av.update(9.25, True)
     assert st_bp["paused"] is True and st_bp["trigger_bypass"] is True
-    av.activate_bypass(5.25)
-    assert av.update(5.40, True)["trigger_bypass"] is False  # respects bypass_retry_sec
-    assert av.filter_velocity((0.55, 0.10, -0.45), 5.40) == (0.0, 0.0, -0.45)
-    # 4. Corridor clears for 4 frames -> resumes normal velocity, then clears ghost costmap after bypass window
-    for t in (6.00, 6.08, 6.16):
+    av.activate_bypass(9.25)
+    assert av.update(9.40, True)["trigger_bypass"] is False  # respects bypass_retry_sec
+    assert av.filter_velocity((0.55, 0.10, -0.45), 9.40) == (0.0, 0.0, -0.45)
+    # 5. Corridor clears for 4 frames -> resumes normal velocity, then clears ghost costmap after bypass window
+    for t in (10.00, 10.08, 10.16):
         assert av.update(t, False)["paused"] is True
-    st_clr = av.update(6.24, False)
+    st_clr = av.update(10.24, False)
     assert st_clr["paused"] is False
-    assert av.filter_velocity((0.55, 0.0, 0.10), 6.24) == (0.55, 0.0, 0.10)
-    st_post = av.update(16.0, False)
+    assert av.filter_velocity((0.55, 0.0, 0.10), 10.24) == (0.55, 0.0, 0.10)
+    st_post = av.update(20.0, False)
     assert st_post["clear_costmap_after_bypass"] is True
-    assert av.update(16.1, False)["clear_costmap_after_bypass"] is False
+    assert av.update(20.1, False)["clear_costmap_after_bypass"] is False
 
     # Verify route recommendation intent matcher & output formatter
     assert t800_voice.matches_route_recommend_intent("你好，能不能推荐一条参观路线？") is True
